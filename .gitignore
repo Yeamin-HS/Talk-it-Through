@@ -1,6 +1,5 @@
 # Project docs (kept local)
-doc/
-CLAUDE.md
+
 
 # Study credentials: never commit (spec §6.3, §8.11)
 credentials/

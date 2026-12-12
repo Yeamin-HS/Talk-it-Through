@@ -1,0 +1,31 @@
+@import "tailwindcss";
+
+/* Spec §10: calm and warm. Teal = Partner A, peach = Partner B,
+   red only for errors, soft amber for the help card. */
+@theme {
+  --font-sans: var(--font-inter), var(--font-bengali), ui-sans-serif, system-ui, sans-serif;
+
+  --color-canvas: #faf8f5;
+  --color-ink: #2b2b2b;
+  --color-muted: #6b6560;
+  --color-line: #e8e3dc;
+
+  --color-partner-a: #2a9d8f;
+  --color-partner-a-soft: #e0f2ef;
+  --color-partner-b: #e8956b;
+  --color-partner-b-soft: #fcece3;
+
+  --color-help: #f4c86a;
+  --color-help-soft: #fdf4e0;
+  --color-error: #c94040;
+}
+
+html {
+  font-size: 16px;
+}
+
+body {
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  -webkit-font-smoothing: antialiased;
+}

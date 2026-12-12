@@ -1,0 +1,64 @@
+// Creates all MongoDB indexes. Safe to run again (createIndex is idempotent).
+// Usage: npm run db:indexes   (reads .env.local)
+import { MongoClient, type IndexDescription } from "mongodb";
+
+// Content collections are purged by a TTL index on purgeAfter (spec §8.3).
+const CONTENT_COLLECTIONS = [
+  "privateEntries",
+  "privateSummaries",
+  "sharedViews",
+  "optionSets",
+  "plans",
+];
+
+const INDEXES: Record<string, IndexDescription[]> = {
+  // Auth (spec §6.4)
+  couples: [{ key: { code: 1 }, unique: true }],
+  users: [
+    { key: { username: 1 }, unique: true },
+    { key: { coupleId: 1 } },
+  ],
+  authSessions: [
+    { key: { tokenHash: 1 }, unique: true },
+    { key: { userId: 1 } },
+    { key: { expiresAt: 1 }, expireAfterSeconds: 0 },
+  ],
+  loginAttempts: [{ key: { username: 1 }, unique: true }],
+
+  // Sessions (spec §7.4)
+  sessions: [{ key: { coupleId: 1, state: 1 } }],
+
+  ...Object.fromEntries(
+    CONTENT_COLLECTIONS.map((name) => [
+      name,
+      [
+        { key: { sessionId: 1 } },
+        { key: { purgeAfter: 1 }, expireAfterSeconds: 0 },
+      ],
+    ]),
+  ),
+};
+
+async function main() {
+  const uri = process.env.MONGODB_URI;
+  if (!uri) {
+    console.error("MONGODB_URI is not set. Copy .env.example to .env.local first.");
+    process.exit(1);
+  }
+  const client = await new MongoClient(uri).connect();
+  try {
+    const db = client.db(process.env.MONGODB_DB || "talkitthrough");
+    for (const [collection, indexes] of Object.entries(INDEXES)) {
+      const names = await db.collection(collection).createIndexes(indexes);
+      console.log(`${collection}: ${names.join(", ")}`);
+    }
+    console.log("Indexes ready.");
+  } finally {
+    await client.close();
+  }
+}
+
+main().catch((err) => {
+  console.error("Failed to create indexes:", err instanceof Error ? err.message : err);
+  process.exit(1);
+});
