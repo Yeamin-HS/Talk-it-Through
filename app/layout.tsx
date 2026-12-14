@@ -23,18 +23,14 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: "#faf8f5",
+  themeColor: "#faf7f2",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className={`${inter.variable} ${bengali.variable}`}>
-      <body className="min-h-dvh font-sans text-base">
-        {/* Mobile-first shell (spec §2: design at 390px) */}
-        <div className="mx-auto flex min-h-dvh w-full max-w-[480px] flex-col px-5 py-6">
-          {children}
-        </div>
-      </body>
+      {/* Mobile-first (390px); pages add the web layout (1280px) at lg. See components/ui. */}
+      <body className="flex min-h-dvh flex-col font-sans text-body text-ink">{children}</body>
     </html>
   );
 }

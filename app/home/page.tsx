@@ -1,0 +1,161 @@
+import { requirePageUser, getCoupleCode, getPartner } from "@/lib/auth";
+import { Avatar } from "@/components/ui/Avatar";
+import { ButtonLink } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
+import { Chip } from "@/components/ui/Chip";
+import { Icon, IconWell } from "@/components/ui/Icon";
+import { IconLink } from "@/components/ui/IconButton";
+import { Note } from "@/components/ui/Note";
+import { WebHeader } from "@/components/ui/WebHeader";
+import { InviteCard } from "@/components/session/InviteCard";
+import { isOnline } from "@/lib/presence";
+import { findOpenSession } from "@/lib/session/store";
+import { buildView } from "@/lib/session/views";
+import HomePoller from "./HomePoller";
+import { homeKey } from "@/components/session/homeKey";
+import Link from "next/link";
+
+export const dynamic = "force-dynamic";
+
+// Home (spec §5.3, §6.2, §7.1; Figma M03/W03, and M06/W06 when the partner
+// is waiting). Saved sessions (M9) are wired up later.
+
+function greeting(): string {
+  // Users are in Bangladesh; the server may run in UTC.
+  const hour = Number(
+    new Intl.DateTimeFormat("en-GB", { hour: "numeric", hour12: false, timeZone: "Asia/Dhaka" }).format(new Date()),
+  );
+  if (hour >= 5 && hour < 12) return "Good morning";
+  if (hour >= 12 && hour < 17) return "Good afternoon";
+  return "Good evening";
+}
+
+export default async function HomePage() {
+  const user = await requirePageUser();
+  const [coupleCode, partner, open] = await Promise.all([
+    getCoupleCode(user.coupleId),
+    getPartner(user),
+    findOpenSession(user.coupleId),
+  ]);
+  const view = open ? await buildView(open, user._id) : null;
+  const partnerOnline = view ? view.partner.presence !== "offline" : partner ? await isOnline(partner.id) : false;
+  const name = user.displayLabel ?? user.username;
+  const hello = greeting();
+  // The partner is waiting and this user hasn't joined: show the invite (M06).
+  const invited = view?.state === "waiting" && !view.me.joined;
+
+  const partnerCard = partner && (
+    <Card className="p-4">
+      <div className="flex items-center gap-3">
+        <Avatar who={partner.role} label={partner.label} />
+        <div className="flex min-w-0 flex-1 flex-col">
+          <p className="truncate text-body font-medium text-ink">{partner.label}</p>
+          <p className="flex items-center gap-1.5 text-small">
+            <Icon name={partnerOnline ? "dot-8-ok" : "dot-8-neutral"} />
+            <span className={partnerOnline ? "text-ok" : "text-ink-3"}>
+              {partnerOnline ? "Online now" : "Not online right now"}
+            </span>
+          </p>
+        </div>
+        <Chip tone="Neutral" dot={false}>Couple {coupleCode}</Chip>
+      </div>
+    </Card>
+  );
+
+  const header = (
+    <>
+      <HomePoller stateKey={homeKey(view, partnerOnline)} />
+      <WebHeader>
+        <Chip tone={user.role}>{user.displayLabel ? `${name} · ${user.username}` : user.username}</Chip>
+        {!invited && <IconLink href="/settings" icon="sliders-18-ink2" label="Settings" />}
+      </WebHeader>
+
+      {/* Mobile top bar (M03) */}
+      <div className="mx-auto flex w-full max-w-[480px] items-center gap-3 px-4 pt-4 pb-2 lg:hidden">
+        <div className="min-w-0 flex-1">
+          <p className="text-small text-ink-2">{hello}</p>
+          <h1 className="truncate text-title text-ink">Hi, {name}</h1>
+        </div>
+        {!invited && <IconLink href="/settings" icon="sliders-18-ink2" label="Settings" />}
+      </div>
+    </>
+  );
+
+  if (invited && view) {
+    return (
+      <>
+        {header}
+        <main className="mx-auto flex w-full max-w-[480px] flex-col p-4 lg:max-w-[560px] lg:px-0 lg:py-10">
+          <InviteCard view={view} />
+        </main>
+      </>
+    );
+  }
+
+  const startLabel = !view
+    ? "Start a session"
+    : view.state === "waiting" && view.startedByMe
+      ? "Back to the waiting room"
+      : "Join the open session";
+
+  return (
+    <>
+      {header}
+      <main className="mx-auto flex w-full max-w-[480px] flex-col gap-4 p-4 lg:max-w-[1280px] lg:flex-row lg:items-start lg:gap-8 lg:px-10 lg:py-10 xl:px-20">
+        {/* Left column (web) / top of the page (mobile) */}
+        <div className="flex w-full flex-col gap-4 lg:min-w-0 lg:flex-1 lg:gap-5">
+          <h1 className="hidden text-display text-ink lg:block">
+            {hello}, {name}
+          </h1>
+          <div className="lg:hidden">{partnerCard}</div>
+
+          <Card className="flex flex-col gap-4 p-5 lg:p-7">
+            <div className="flex items-center gap-3">
+              <IconWell name="chat-22-ai-ink" size={44} bg="bg-ai-soft" />
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <h2 className="text-heading text-ink">Talk something through</h2>
+                <p className="text-small text-ink-2">A disagreement or a decision</p>
+              </div>
+            </div>
+            <p className="text-body text-ink-2">
+              You each share your side privately first. Nothing is shared until you both confirm
+              it&apos;s fair.
+            </p>
+            <ButtonLink href={view ? `/session/${view.id}` : "/session/new"}>{startLabel}</ButtonLink>
+          </Card>
+
+          <div className="flex gap-3">
+            <Link href="/session/new?topic=plan" className="flex flex-1 flex-col gap-2.5 rounded-2xl border border-border bg-surface p-4">
+              <IconWell name="calendar-18-a-ink" size={36} bg="bg-a-soft" />
+              <p className="text-body font-medium text-ink">Plan together</p>
+              <p className="text-small text-ink-2">Trips, Eid, money, weekends</p>
+            </Link>
+            <Link href="/session/new?topic=checkin" className="flex flex-1 flex-col gap-2.5 rounded-2xl border border-border bg-surface p-4">
+              <IconWell name="heart-18-b-ink" size={36} bg="bg-b-soft" />
+              <p className="text-body font-medium text-ink">Quick check-in</p>
+              <p className="text-small text-ink-2">How are we doing this week?</p>
+            </Link>
+          </div>
+        </div>
+
+        {/* Right column (web) / bottom of the page (mobile) */}
+        <div className="flex w-full flex-col gap-4 lg:w-[368px] lg:shrink-0">
+          <div className="hidden lg:block">{partnerCard}</div>
+          <h2 className="text-heading text-ink">Saved by both of you</h2>
+          <Card>
+            <div className="flex items-center gap-3 px-4 py-3.5">
+              <IconWell name="bookmark-18-ink2" size={36} bg="bg-surface-2" />
+              <div className="flex min-w-0 flex-1 flex-col">
+                <p className="text-body font-medium text-ink">Nothing saved yet</p>
+                <p className="text-caption text-ink-3">Sessions are saved only if you both choose to.</p>
+              </div>
+            </div>
+          </Card>
+          <Note tone="Info">
+            Notifications are low by default. We won&apos;t nudge you to come back.
+          </Note>
+        </div>
+      </main>
+    </>
+  );
+}

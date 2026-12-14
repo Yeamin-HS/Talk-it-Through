@@ -10,9 +10,9 @@
 
 | # | Milestone | Status | Notes |
 |---|---|---|---|
-| M1 | Skeleton, config, MongoDB connection | 🟨 in progress | All code built; build + typecheck pass; `/api/health` returns 503 safely with no DB. **Remaining:** add Atlas `MONGODB_URI` to `.env.local`, confirm `{ db: "ok" }`, run `npm run db:indexes`. |
-| M2 | Credential auth, couple accounts, seed script | ⬜ todo | |
-| M3 | Waiting room and presence ("your partner hasn't joined yet") | ⬜ todo | |
+| M1 | Skeleton, config, MongoDB connection | ✅ done | 2026-12-12: `/api/health` returns `{ db: "ok" }` against Atlas; indexes created; Gemini key and all 4 model IDs verified. |
+| M2 | Credential auth, couple accounts, seed script | ✅ done | 2026-12-14: `npm run test:auth` passes 10/10 against Atlas (no sign-up, single device, lockout, bcrypt only, consent gate). The cross-couple 404 guard is built (`findSessionForUser`); its route-level check runs in M3, when session routes exist. |
+| M3 | Waiting room and presence ("your partner hasn't joined yet") | ✅ done | 2026-12-14: `npm test` 19/19 (auth + waiting room) against Atlas; two isolated browsers reach check_in together (A 1.7 s / B 0.8 s after Join at 390 px; 1.4 s at 1280 px). UI from Figma M04–M06 / W04–W06. |
 | M4 | Session state machine, sync, pause and leave | ⬜ todo | |
 | M5 | LLM layer and language fixtures | ⬜ todo | |
 | M6 | Core loop: tell, clarify, own summary, shared view | ⬜ todo | **Minimum demoable prototype** |
@@ -50,7 +50,7 @@ Open Claude Code in the repo and use these prompts:
 4. **The privacy rules in §8 are hard constraints.** Breaking one is a bug even if the UI works.
 5. **No hard-coded model names or secrets.** Everything comes from `.env` (§5.2).
 6. **Enforce all authorization on the server.** The client is never trusted for who you are, which couple you belong to, or which state the session is in.
-7. If a Stitch screen in `/design` conflicts with this file, **this file wins**.
+7. **Frontend follows `design/DESIGN.md` and the PNGs in `design/screens/`** (frozen exports of the [Figma file](https://www.figma.com/design/ZKY50KQ1pVxn4l4EiXhNvh/Talk-it-through?node-id=4-4)): mobile M01–M23 (390 px), web W01–W23 (1280 px). Reuse `components/ui/` and the tokens in `app/globals.css`. DESIGN.md decides only how things look; if it or a PNG conflicts with this file, **this file wins**.
 8. When something is ambiguous, check §13 Open decisions. If it isn't there, **ask**; don't guess.
 
 ---
@@ -164,6 +164,7 @@ app/
   api/
     auth/login, auth/logout, auth/me
     session/start, session/[id]/join, /state, /heartbeat, /action
+    presence                  # app-wide heartbeat from Home (online / open session)
     llm/[step]                # internal; called only by session actions
     admin/export              # researcher CSV (token-protected)
 lib/
@@ -179,7 +180,10 @@ scripts/
   create-indexes.ts
 tests/
   privacy.test.ts, machine.test.ts, auth.test.ts, fixtures/mixed_language.json
-design/                       # Stitch exports (optional)
+components/ui/                # shared components from design/DESIGN.md §2
+public/icons, public/brand/   # SVGs exported from Figma (<name>-<size>-<colour>.svg)
+design/DESIGN.md              # UI spec: tokens, components, layout shells, screen table
+design/screens/               # M01–M23.png (mobile), W01–W23.png (web), foundations.png, rationale.png
 ```
 
 ---
@@ -402,6 +406,7 @@ Review by hand that the meaning is preserved, the script is mirrored and there's
 
 ## 10. UI guidelines
 
+- **Design source:** `design/DESIGN.md` + `design/screens/*.png` (see §0 rule 7). Colour and type tokens are in `app/globals.css` (`bg-a-soft`, `text-display`, …).
 - Calm and warm: an off-white background, **teal for Partner A** and **peach for Partner B** (used consistently), and rounded cards. Use red only for errors; the help card is soft amber.
 - Fonts: Inter and Noto Sans Bengali. Minimum 16px body text. Tap targets of 44px or more.
 - Every waiting state names *who* we're waiting for and *why*: "Waiting for your partner to confirm their summary." Never just a spinner.
@@ -512,18 +517,18 @@ Review by hand that the meaning is preserved, the script is mirrored and there's
 ## 14. Acceptance checks
 
 **Auth (M2)**
-- [ ] No sign-up route exists. An unknown username can't log in.
-- [ ] A second login of `c01-a` on another device logs out the first device.
-- [ ] 5 wrong passwords lock the username for 10 minutes.
-- [ ] Passwords are stored only as bcrypt hashes. The credentials CSV is git-ignored.
-- [ ] `c02-a` gets a 404 on any C01 session URL or API.
+- [x] No sign-up route exists. An unknown username can't log in.
+- [x] A second login of `c01-a` on another device logs out the first device.
+- [x] 5 wrong passwords lock the username for 10 minutes.
+- [x] Passwords are stored only as bcrypt hashes. The credentials CSV is git-ignored.
+- [x] `c02-a` gets a 404 on any C01 session URL or API. *(Verified in M3: `tests/waiting.test.ts`.)*
 
 **Waiting room (M3)**
-- [ ] A starts a session; A sees **"Your partner hasn't joined yet"** and B's presence state.
-- [ ] B logs in on another device, sees "Your partner is waiting", taps Join, and **both move to check_in at the same time** (within 3 s).
-- [ ] The session doesn't start if B joined but went offline before A was present.
-- [ ] Not now, Cancel and the 30-minute timeout each end in `cancelled` with no content stored.
-- [ ] Only one open session per couple.
+- [x] A starts a session; A sees **"Your partner hasn't joined yet"** and B's presence state.
+- [x] B logs in on another device, sees "Your partner is waiting", taps Join, and **both move to check_in at the same time** (within 3 s).
+- [x] The session doesn't start if B joined but went offline before A was present.
+- [x] Not now, Cancel and the 30-minute timeout each end in `cancelled` with no content stored.
+- [x] Only one open session per couple.
 
 **Core (DR checks)**
 - [ ] DR1: no AI output until both submit.

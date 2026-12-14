@@ -26,7 +26,16 @@ const INDEXES: Record<string, IndexDescription[]> = {
   loginAttempts: [{ key: { username: 1 }, unique: true }],
 
   // Sessions (spec §7.4)
-  sessions: [{ key: { coupleId: 1, state: 1 } }],
+  sessions: [
+    { key: { coupleId: 1, state: 1 } },
+    // Only one open (not closed/cancelled) session per couple (§7.1).
+    {
+      key: { coupleId: 1 },
+      name: "one_open_session_per_couple",
+      unique: true,
+      partialFilterExpression: { open: true },
+    },
+  ],
 
   ...Object.fromEntries(
     CONTENT_COLLECTIONS.map((name) => [
