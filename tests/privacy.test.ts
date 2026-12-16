@@ -142,13 +142,24 @@ test("no private words reach the partner at any step (§8.1)", async () => {
   await bothWays("shared_review");
   assert.ok(!("summary" in shared.partner) && !("questions" in shared.partner), "partner has status fields only");
 
+  // Options, suggestion and the plan are shared on purpose; private words still stay private.
+  for (const d of [A, B]) await act(d, { type: "fair" });
+  for (const d of [A, B]) await act(d, { type: "want_options" });
+  await waitFor(() => view(A), (v) => v.state === "options_shown" && v.options, "options");
+  for (const d of [A, B]) await act(d, { type: "want_suggestion" });
+  await waitFor(() => view(A), (v) => v.options?.suggestion, "suggestion");
+  await bothWays("options and suggestion");
+  await act(B, { type: "write_plan" });
+  await act(A, { type: "plan_edit", text: "1. Decide by the 15th.", rev: 0 });
+  await bothWays("planning");
+
   // Another couple sees nothing at all.
   assert.equal((await other.req(`/api/session/${id}/state`)).status, 404);
   assert.equal((await other.req(`/session/${id}`)).status, 404);
 });
 
 test("content documents are purgeable and logs hold no content (§8.3, §9.2)", async () => {
-  for (const c of ["privateEntries", "privateSummaries", "sharedViews"]) {
+  for (const c of ["privateEntries", "privateSummaries", "sharedViews", "optionSets", "plans"]) {
     const docs = await db.collection(c).find({ sessionId: sid() }).toArray();
     assert.ok(docs.length > 0, c);
     for (const d of docs) {

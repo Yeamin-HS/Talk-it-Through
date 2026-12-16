@@ -24,6 +24,10 @@ const Insights = z.object({
   misunderstandings: sentences(2),
 });
 
+const Option = z.object({ title: text(120), why: text(400), asksOfA: text(300), asksOfB: text(300) });
+const Options = z.object({ options: z.array(Option).min(2).max(3) });
+const Suggestion = z.object({ suggestion: text(600), reasoning: text(800), caveats: text(500) });
+
 export const SCHEMAS = {
   put_into_words: z.object({ rewritten: text(4000) }),
   // "No questions needed" = an empty list (spec §9.2). Quick replies are the
@@ -35,6 +39,12 @@ export const SCHEMAS = {
   rewrite_own: OwnSummary,
   // forB only when B's language or tone differs from A's (DR8: output language per person).
   shared_view: z.object({ forA: Insights, forB: Insights.optional() }),
+  // 2–3 unranked ideas (DR3), per person like shared_view.
+  options: z.object({ forA: Options, forB: Options.optional() }),
+  // One suggestion, only when both asked (T2). Never a verdict.
+  recommend: z.object({ forA: Suggestion, forB: Suggestion.optional() }),
+  // The couple's own plan, tidied on request; meaning unchanged.
+  plan_tidy: z.object({ tidied: text(2000) }),
   // Heat and safety in one call (spec §9.2). Wired into the flow in M8.
   entry_check: z.object({
     heat: z.enum(["low", "medium", "high"]),
@@ -48,6 +58,8 @@ export const STEPS = Object.keys(SCHEMAS) as Step[];
 export type Output<S extends Step> = z.infer<(typeof SCHEMAS)[S]>;
 export type OwnSummaryOut = z.infer<typeof OwnSummary>;
 export type InsightsOut = z.infer<typeof Insights>;
+export type OptionOut = z.infer<typeof Option>;
+export type SuggestionOut = z.infer<typeof Suggestion>;
 
 // Keys Gemini's responseJsonSchema accepts; others (minLength, maxLength, $schema…) are dropped.
 const KEEP = new Set(["type", "properties", "required", "items", "enum", "minItems", "maxItems", "minimum", "maximum", "description", "anyOf"]);

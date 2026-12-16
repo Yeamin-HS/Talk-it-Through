@@ -66,10 +66,11 @@ test("A starts: waiting, 'hasn't joined' data and B's presence state", async () 
 
   // The partner part of the view is status only (yes/no flags, presence): no ids, timestamps or content.
   assert.deepEqual(Object.keys(v.partner).sort(), [
-    "away", "checkedIn", "clarified", "confirmed", "fair", "joined", "label", "presence", "ready", "role", "submitted",
+    "away", "checkedIn", "clarified", "confirmed", "fair", "joined", "label", "planAgreed", "presence", "ready", "role",
+    "submitted", "wantsOptions", "wantsSuggestion",
   ]);
   // Everything but the label and presence is a yes/no progress flag: no content (§8.1).
-  for (const k of ["away", "checkedIn", "clarified", "confirmed", "fair", "joined", "ready", "submitted"]) {
+  for (const k of ["away", "checkedIn", "clarified", "confirmed", "fair", "joined", "planAgreed", "ready", "submitted", "wantsOptions", "wantsSuggestion"]) {
     assert.equal(typeof v.partner[k], "boolean", k);
   }
   assert.ok(!JSON.stringify(v).match(/userId|lastSeenAt|joinedAt|[a-f0-9]{24}(?!")/));

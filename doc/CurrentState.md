@@ -9,7 +9,7 @@
 
 ## 🟨 Now
 
-Nothing in progress. **M5 and M6 are done: the minimum demoable prototype runs end to end (in mock mode). M7 is next.** UI follows `design/DESIGN.md` + `design/screens/` (see "Design" below).
+Nothing in progress. **M7 is done: a session now runs from check-in to wrap-up (in mock mode). M8 is next.** UI follows `design/DESIGN.md` + `design/screens/` (see "Design" below).
 
 ## ✅ Done
 
@@ -22,6 +22,7 @@ Nothing in progress. **M5 and M6 are done: the minimum demoable prototype runs e
 | M4 | State machine, sync, pause and leave | 2026-12-14 | See below |
 | M5 | LLM layer and language fixtures | 2026-12-17 | See below |
 | M6 | Core loop: tell, clarify, own summary, shared view | 2026-12-17 | See below |
+| M7 | Options, recommendation, couple plan | 2026-12-17 | See below |
 
 **M1 details**
 - Next.js 16 (App Router, TypeScript) + Tailwind 4, set up by hand (no create-next-app)
@@ -90,6 +91,12 @@ Nothing in progress. **M5 and M6 are done: the minimum demoable prototype runs e
 - M04: "Help me word this gently" (AI note draft) is left out until M5. Topic icons are Figma glyphs drawn as CSS masks (`MaskIcon`) so they turn teal when selected and grey otherwise; Figma exported them in one colour only.
 - The two-circle "pair" (M05) is drawn in code with the export's geometry, so it works whichever partner starts.
 - M06's "Nusrat's phone" label is a prototype annotation; Home shows the greeting there. Cancelled notes ("can't join right now", "invite has closed") and the "You're both here" placeholder have no Figma frame yet.
+
+**M7 screens (2026-12-17): differences from the design**
+- 13: after both tap This is fair, the fair card becomes a next-step card ("Show options (n of 2)", Write our own plan, We'll take it from here). The design goes straight to 14 and has no frame for this choice.
+- 14: the single suggestion appears as an AI-toned card in place of "Want the AI to suggest one?" (no Figma frame). The web right rail's Info note matches W14.
+- 15: a "Nusrat chose to write your own plan" note, a "Last change by…" line under the box, and a short line on how agreement works. "Use my version" / "Keep theirs" appears only after a clash.
+- 16 is a placeholder until M9.
 
 **M6 screens (2026-12-17): differences from the design**
 - 08: "Hold to speak" is left out until voice (M10). On web the "Your side" title replaces the Private note, which moves to the right rail as in W08. After sharing, a "Your side is with the AI" state names who we're waiting for (spec §10).
@@ -194,12 +201,47 @@ Nothing in progress. **M5 and M6 are done: the minimum demoable prototype runs e
 - ✅ `npm test` 60/60 (machine 13, llm 10, auth 10, waiting 9, session 10, core 6, privacy 2); `tsc` and `next build` pass.
 - ✅ Screens 08, 09, 10, 11, 12, 13 and 20 rendered from a real session in headless Chrome at 390 and 1280 and compared with M08–M13 / W08, W12, W13 / M20.
 
+**M7 details**
+- Who decides what (spec T2, T3, and DESIGN.md §4: only "Suggest one" shows a "1 of 2" counter):
+  - **Both must tap:** "Show options" (after both tapped This is fair) and "Suggest one". `AUTO_ADVANCE` then moves shared_review → options_shown and options_shown → recommendation_shown by itself.
+  - **Either partner, one tap:** "Write our own plan", "We'll take it from here" and "Skip the plan". Session `choice { by, kind }` records it, and the other partner sees "Nusrat chose to…" (`ChoiceNote`). This follows T3: either partner may step away from the AI.
+  - Something's missing now also clears both "Show options" taps.
+- LLM: `options` (2–3 unranked, each with `why`, `asksOfA`, `asksOfB`), `recommend` (`suggestion`, `reasoning`, `caveats`) and `plan_tidy`: schemas, prompts (no verdict, no blame, no ranking of needs) and mocks. Options and recommend use `forA` / `forB` like the shared view (DR8). Their input is the shared view only (both confirmed summaries + insights, spec §9.5).
+- AI worker jobs `options` and `recommend`, with the §8.2 check: regenerate, then drop any option that still repeats a private entry.
+- The plan is shared, in `plans { text, rev, updatedBy, tidied }`:
+  - Every edit names the revision it was based on; a stale one is refused (409), so one partner never silently overwrites the other.
+  - Any edit clears both "We agree" taps. "We agree" names the revision you saw, so you always agree to the same words.
+  - "Tidy the wording" calls the AI synchronously (503 = short break, shown locally) and saves the result as an edit by whoever asked.
+  - Both agreed → wrap_up.
+- Entering wrap_up sets `wrapUpAt` (the 10-minute clock M9 uses).
+- New indexes: one `optionSets` and one `plans` document per session (applied on Atlas).
+- UI:
+  - Next-step card on 13 (`BothTap` "Show options (n of 2)", Write our own plan, We'll take it from here).
+  - `Options` (14), with an AI-toned suggestion card once both ask. That card has no Figma frame.
+  - `Planning` (15): saves 0.8 s after typing stops. If the partner changed the plan meanwhile, you see their version, with "Use my version" / "Keep theirs".
+  - `WrapUpSoon`: shows the agreed plan or who chose to stop, and says nothing is kept beyond 24 h, until M9.
+  - `TextArea` gets a `shared` style (1.5 px `action` border). The SessionBar can show a step label override ("Your plan", as in M15). `act()` can report the HTTP status.
+- Fixture runner: `--step options` on the pairs (DR3 check). Mock runs now write to `results-<date>-mock.md` (git-ignored), so they never mix with real results.
+
+**M7 checks**
+- ✅ `npm run test:options` 6/6:
+  - T2: one tap never makes an AI call, both taps do (one call each)
+  - gates (options only after both found it fair; nothing moves on early; Something's missing clears the taps)
+  - T3: either partner chooses, and the other sees who
+  - the plan: revisions, a stale edit refused, agreeing to an old revision refused, an edit clears agreement, tidy, both agree → wrap_up
+  - skip the plan
+  - validation, and another couple gets 404
+- ✅ `privacy.test.ts` now continues through options, the suggestion and planning, and checks `optionSets` and `plans` for `purgeAfter`.
+- ✅ `npm test` 66/66 (machine 13, llm 10, auth 10, waiting 9, session 10, core 6, options 6, privacy 2); `tsc` and `next build` pass.
+- ✅ Screens 13 (next step), 14, 14 + suggestion, 15 and the wrap-up placeholder rendered from a real session at 390 and 1280, and compared with M14, M15, W14 and W15.
+
 ## ⏭️ Next
 
-**M7: Options, recommendation, couple plan** (screens 14, 15)
-- From shared_review, after both tap This is fair: Show options (both must tap) → `options` step (2–3 unranked cards: why it might help, asks of A, asks of B); Suggest one (both) → `recommend`; Write our own plan → planning (`plan_tidy` on request, both tap We agree, or skip); We'll take it from here → wrap_up.
-- Add schemas, prompts and mocks for options / recommend / plan_tidy to `lib/llm/`, plus worker jobs in `lib/session/ai.ts`.
-- Before that, if possible: run fixture batch 2 (see the results file) and have the team review batch 1.
+**M8: Calm and safety** (screens 19, 23)
+- Run `entry_check` (heat + safety in one call) on every submitted entry, with the local keyword screen as backup (§9.3.3: don't move past telling without a safety check).
+- Heat → suggest a pause. Abuse / violence / self-harm cues → `safety_stop`: the private help directory for the writer (19); the partner sees only "This session has been paused" (23), never the reason.
+- The rest of §9.3: Home "The assistant is resting" when both models' daily budgets are spent, with Start disabled.
+- Still open: fixture batch 2 (including options for DR3) and the team's review of batch 1.
 
 ## 📋 All milestones
 
@@ -211,8 +253,8 @@ Nothing in progress. **M5 and M6 are done: the minimum demoable prototype runs e
 | M4 | Session state machine, sync, pause and leave | ✅ done |
 | M5 | LLM layer and language fixtures | ✅ done |
 | M6 | Core loop: tell, clarify, own summary, shared view | ✅ done |
-| M7 | Options, recommendation, couple plan | ⬜ todo (next) |
-| M8 | Calm and safety: heat check, safety stop, help | ⬜ todo |
+| M7 | Options, recommendation, couple plan | ✅ done |
+| M8 | Calm and safety: heat check, safety stop, help | ⬜ todo (next) |
 | M9 | Wrap-up: save, forget, delete, purge | ⬜ todo |
 | M10 | Voice, plan-together mode, About-me notes | ⬜ todo |
 | M11 | Research logging, micro-survey, CSV export | ⬜ todo |

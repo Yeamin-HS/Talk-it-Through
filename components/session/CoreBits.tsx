@@ -9,7 +9,9 @@ import { Note } from "@/components/ui/Note";
 import { AI_RETRY_MS } from "@/lib/session/machine";
 import type { SessionView } from "@/lib/session/views";
 
-export type Act = (body: object) => Promise<boolean>;
+/** `report` gets the HTTP status (0 = network), e.g. to tell a 503 "short break" from a 409. */
+export type ActOpts = { report?: (status: number) => void };
+export type Act = (body: object, opts?: ActOpts) => Promise<boolean>;
 
 /** The AI is working on something: always says what, never just a spinner (spec §10). */
 export function Working({ title, body }: { title: string; body?: string }) {
@@ -98,5 +100,57 @@ export function AssistantBreak({ view, act }: { view: SessionView; act: Act }) {
         Pause and come back later
       </Button>
     </div>
+  );
+}
+
+/** A choice that only happens if both partners tap (T2): "Show options", "Suggest one". */
+export function BothTap({
+  title,
+  label,
+  mine,
+  theirs,
+  partnerLabel,
+  onTap,
+  busy,
+}: {
+  title: string;
+  label: string;
+  mine: boolean;
+  theirs: boolean;
+  partnerLabel: string;
+  onTap: () => void;
+  busy: boolean;
+}) {
+  const n = Number(mine) + Number(theirs);
+  return (
+    <div className="flex flex-col gap-3 rounded-2xl bg-surface-2 p-4">
+      <div className="flex flex-col gap-1">
+        <p className="text-body font-medium text-ink">{title}</p>
+        <p className="text-small text-ink-2" aria-live="polite">
+          Only happens if you both tap. You: {mine ? "tapped" : "not yet"} · {partnerLabel}: {theirs ? "tapped" : "not yet"}
+        </p>
+      </div>
+      <Button variant="secondary" onClick={onTap} disabled={mine || busy}>
+        {n ? `${label} (${n} of 2)` : label}
+      </Button>
+    </div>
+  );
+}
+
+const CHOICE_TEXT = {
+  plan: ["You chose to write your own plan.", "chose to write your own plan."],
+  done: ["You chose to take it from here.", "chose to take it from here."],
+  skip_plan: ["You chose to skip the plan.", "chose to skip the plan."],
+} as const;
+
+/** Tells both who moved them on (T3: either partner may), never just a jump. */
+export function ChoiceNote({ view }: { view: SessionView }) {
+  const c = view.choice;
+  if (!c) return null;
+  const [mine, theirs] = CHOICE_TEXT[c.kind];
+  return (
+    <Note tone="Info" role="status">
+      {c.byMe ? mine : `${view.partner.label} ${theirs}`}
+    </Note>
   );
 }

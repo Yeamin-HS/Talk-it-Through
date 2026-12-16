@@ -16,7 +16,7 @@
 | M4 | Session state machine, sync, pause and leave | ✅ done | 2026-12-14: `machine.test.ts` 13/13 (every allowed transition with its gate met and unmet, all 149 other pairs rejected); `npm test` 42/42. Check-in (07) and Pause (18) built and checked in two browsers at 390 and 1280. |
 | M5 | LLM layer and language fixtures | ✅ done | 2026-12-17: `llm.test.ts` 10/10 (mock, retry, fallback, budget, pacing, no content in logs, overlap, keyword screen); mock flow makes zero Gemini calls; a simulated 429 shows the break to both and recovers (`core.test.ts`). Fixture batch 1 (9 + 1 pair) in `tests/fixtures/results-2026-12-17.md`, **team review pending**. |
 | M6 | Core loop: tell, clarify, own summary, shared view | ✅ done | 2026-12-17: **Minimum demoable prototype.** `core.test.ts` 6/6 (every gate, Something's missing, §8.2 regeneration, §9.3 break and 10-min pause) and `privacy.test.ts` 2/2; `npm test` 60/60. Screens 08–13 and 20 checked at 390 and 1280. |
-| M7 | Options, recommendation, couple plan | ⬜ todo | |
+| M7 | Options, recommendation, couple plan | ✅ done | 2026-12-17: `options.test.ts` 6/6 (options and suggestion each need both taps; either partner can write a plan, take it from here or skip; the shared plan uses revisions, and any edit clears both agreements; tidy on request; another couple gets 404); privacy test extended through planning; `npm test` 66/66. Screens 13 (next step), 14 and 15 checked at 390 and 1280. |
 | M8 | Calm and safety: heat check, safety stop, help | ⬜ todo | |
 | M9 | Wrap-up: save, forget, delete, purge | ⬜ todo | |
 | M10 | Voice, plan-together mode, About-me notes | ⬜ todo | |
@@ -295,6 +295,8 @@ sessions: { _id, coupleId, topicType: "disagreement"|"decision"|"plan"|"checkin"
             pause?: { by: userId, kind: "pause"|"cooldown"|"leave"|"offline"|"assistant", at },
             planSkipped?, wrapUpAt?,
             sharedAt?,                                      // the shared view exists (M6)
+            optionsAt?, suggestionAt?,                      // options / suggestion exist (M7)
+            choice?: { by: userId, kind: "plan"|"done"|"skip_plan", at },  // who moved you both on (M7, T3)
             ai?: { lockUntil?, brk?: { since, attempt, nextAt } },  // AI worker lock + "short break" (§9.3)
             heat?: "low"|"medium"|"high", createdAt, startedAt?, closedAt?, purgeAfter? }
 
@@ -311,8 +313,10 @@ sharedViews:  { _id, sessionId, confirmedSummaries: {A, B, editedA, editedB},
                 agree[], differ[], misunderstandings[],   // in A's output language and tone
                 forB?: { agree[], differ[], misunderstandings[] },  // B's, when B's settings differ (DR8)
                 createdAt, purgeAfter }
-optionSets:   { _id, sessionId, options: [{title, why, asksOfA, asksOfB}], suggestion? }
-plans:        { _id, sessionId, text, agreedBy: [] }
+optionSets:   { _id, sessionId, options: [{title, why, asksOfA, asksOfB}], suggestion?: {suggestion, reasoning, caveats},
+                forB?, suggestionForB?, createdAt, purgeAfter }   // B's language/tone when it differs (DR8)
+plans:        { _id, sessionId, text, rev, updatedBy?: "A"|"B", tidied?, updatedAt, purgeAfter }
+                // agreement is participants[].planAgreedAt; an edit must name `rev` and clears both agreements
 
 // RESEARCH (no content) — §11
 events, surveys
@@ -400,8 +404,8 @@ events, surveys
 | `summarize_own` | one side, answers, About-me | `{ summary, keyFeelings[], keyNeeds[] }`: `summary` is in the **first person** ("I want…") so that what the partner sees after confirmation is exactly what the author confirmed |
 | `rewrite_own` | summary plus "explain to AI" text | same as above |
 | `shared_view` | **both confirmed summaries only** | `{ forA: { agree[], differ[], misunderstandings[] }, forB? }`: `forB` only when B's language or tone differs (one call either way) |
-| `options` | shared view | `{ options: [{title, why, asksOfA, asksOfB}] }` (2–3, unranked) |
-| `recommend` | shared view plus options | `{ suggestion, reasoning, caveats }` |
+| `options` | shared view | `{ forA: { options: [{title, why, asksOfA, asksOfB}] (2–3, unranked) }, forB? }` |
+| `recommend` | shared view plus options | `{ forA: { suggestion, reasoning, caveats }, forB? }` |
 | `plan_tidy` | the couple's plan | `{ tidied }` |
 | `plan_overlap` | both idea lists | `{ overlaps[], differences[], suggestedPlan }` |
 | `entry_check` | latest entry | `{ heat: "low"|"medium"|"high", flag: "none"|"abuse"|"self_harm"|"violence", confidence }` (heat and safety in **one** call; see §9.2) |
@@ -545,7 +549,7 @@ Review by hand that the meaning is preserved, the script is mirrored and there's
 **Core (DR checks)**
 - [x] DR1: no AI output until both submit. *(M6, `tests/core.test.ts`: no AI call at all until both have shared.)*
 - [x] DR2: the shared view is blocked until both confirm; an edit shows only a marker. *(M6, `core.test.ts` and `privacy.test.ts`.)*
-- [ ] DR3: options and suggestion each need both taps; 10 sampled outputs have no verdict or blame.
+- [ ] DR3: options and suggestion each need both taps; 10 sampled outputs have no verdict or blame. *(Both taps: verified in M7, `tests/options.test.ts`. The 10 sampled real outputs are planned for the next fixture batch.)*
 - [ ] DR4: login to session start takes 4 taps or fewer for the joining partner; voice works on Android Chrome.
 - [ ] DR5: either partner can pause or leave in any active state; a safety cue triggers a private help screen and the partner sees no reason. *(Pause/leave in every active state: verified in M4, `tests/session.test.ts`. Safety cue: M8.)*
 - [ ] DR6: a session closed without a joint save leaves only `events` and `surveys`; `privacy.test.ts` passes. *(`privacy.test.ts` passes since M6; the close-and-purge part is M9.)*

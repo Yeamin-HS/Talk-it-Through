@@ -11,6 +11,7 @@ import { SessionStepper } from "./SessionSteps";
 //  columns, px 48, py 32, gaps 32: stepper rail 240 · main 600 · right rail 280.
 export function SessionShell({
   step,
+  stepLabel,
   partner,
   rightRail,
   onHelp,
@@ -19,6 +20,7 @@ export function SessionShell({
   children,
 }: {
   step: number; // 1–6
+  stepLabel?: string; // mobile bar only; the web stepper keeps the six step names
   partner: { label: string; online: boolean; status?: string };
   rightRail?: React.ReactNode; // e.g. <WhoIsHere/> and context Notes
   onHelp?: () => void;
@@ -34,6 +36,7 @@ export function SessionShell({
         partnerLabel={partner.label}
         partnerOnline={partner.online}
         partnerStatus={partner.status}
+        stepLabel={stepLabel}
         {...controls}
       />
       <header className="hidden w-full items-center gap-3 border-b border-border bg-surface px-10 py-4 lg:flex">

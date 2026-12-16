@@ -1,11 +1,12 @@
 import { z } from "zod";
 import { LlmUnavailable, callLLM } from "@/lib/llm/provider";
 import { kickAi } from "@/lib/session/ai";
-import { ANSWER_MAX, EXPLAIN_REASONS, SIDE_MAX, SUMMARY_MAX } from "@/lib/session/machine";
+import { ANSWER_MAX, EXPLAIN_REASONS, PLAN_MAX, SIDE_MAX, SUMMARY_MAX } from "@/lib/session/machine";
+import { readPlan } from "@/lib/session/content";
 import { loadSession, json } from "@/lib/session/route";
 import {
-  acceptSummary, answerQuestion, cancel, checkIn, editSummary, explainSummary, leave, markFair, pause, ready,
-  refresh, reopenSummary, somethingMissing, submitSide, type ActionResult, type CancelResult, type SessionDoc,
+  acceptSummary, agreePlan, answerQuestion, cancel, checkIn, choose, editPlan, editSummary, explainSummary, leave,
+  markFair, pause, ready, refresh, reopenSummary, somethingMissing, submitSide, wantOptions, wantSuggestion, type ActionResult, type CancelResult, type SessionDoc,
 } from "@/lib/session/store";
 import { buildView } from "@/lib/session/views";
 import type { UserDoc } from "@/lib/auth";
@@ -20,7 +21,10 @@ export const dynamic = "force-dynamic";
 //   telling:  put_into_words { text } (own draft only; answers { rewritten }) | submit_side { text }
 //   clarifying: answer { index, text | null (skip) }
 //   reviewing_own: accept | edit { text } | explain { text, reasons } | reopen
-//   shared_review: fair | missing
+//   shared_review: fair | missing | want_options (both, T2)
+//   options_shown: want_suggestion (both, T2)
+//   shared_review (both fair) / options / suggestion: write_plan | take_it_from_here (either, T3)
+//   planning: plan_edit { text, rev } | plan_agree { rev } | plan_tidy { rev } | skip_plan
 const text = (max: number) => z.string().trim().min(1).max(max);
 const Body = z.discriminatedUnion("type", [
   z.object({ type: z.literal("cancel") }),
@@ -38,6 +42,14 @@ const Body = z.discriminatedUnion("type", [
   z.object({ type: z.literal("reopen") }),
   z.object({ type: z.literal("fair") }),
   z.object({ type: z.literal("missing") }),
+  z.object({ type: z.literal("want_options") }),
+  z.object({ type: z.literal("want_suggestion") }),
+  z.object({ type: z.literal("write_plan") }),
+  z.object({ type: z.literal("take_it_from_here") }),
+  z.object({ type: z.literal("skip_plan") }),
+  z.object({ type: z.literal("plan_edit"), text: z.string().max(PLAN_MAX), rev: z.number().int().min(0) }),
+  z.object({ type: z.literal("plan_agree"), rev: z.number().int().min(0) }),
+  z.object({ type: z.literal("plan_tidy"), rev: z.number().int().min(0) }),
 ]);
 type Action = z.infer<typeof Body>;
 
@@ -51,6 +63,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const session = await refresh(r.session); // act on the current state
   const a = parsed.data;
   if (a.type === "put_into_words") return putIntoWords(session, user, a.text);
+  if (a.type === "plan_tidy") return tidyPlan(session, user, a.rev);
 
   const result = await run(session, user, a);
   if (result.status !== "ok") return json({ error: "not_allowed" }, 409);
@@ -58,7 +71,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   return json(await buildView(result.session, user._id));
 }
 
-function run(s: SessionDoc, user: UserDoc, a: Exclude<Action, { type: "put_into_words" }>): Promise<ActionResult | CancelResult> {
+function run(s: SessionDoc, user: UserDoc, a: Exclude<Action, { type: "put_into_words" | "plan_tidy" }>): Promise<ActionResult | CancelResult> {
   const id = user._id;
   switch (a.type) {
     case "cancel":
@@ -88,6 +101,37 @@ function run(s: SessionDoc, user: UserDoc, a: Exclude<Action, { type: "put_into_
       return markFair(s, id);
     case "missing":
       return somethingMissing(s, id);
+    case "want_options":
+      return wantOptions(s, id);
+    case "want_suggestion":
+      return wantSuggestion(s, id);
+    case "write_plan":
+      return choose(s, id, "plan");
+    case "take_it_from_here":
+      return choose(s, id, "done");
+    case "skip_plan":
+      return choose(s, id, "skip_plan");
+    case "plan_edit":
+      return editPlan(s, id, a.rev, a.text);
+    case "plan_agree":
+      return agreePlan(s, id, a.rev);
+  }
+}
+
+/** "Tidy the wording" (spec §7.3 planning): the AI only tidies, on request. Saved as an
+ *  edit by the partner who asked, only if nobody changed the plan meanwhile (409). */
+async function tidyPlan(s: SessionDoc, user: UserDoc, rev: number) {
+  const plan = s.state === "planning" ? await readPlan(s._id) : null;
+  if (!plan || plan.rev !== rev || !plan.text.trim()) return json({ error: "not_allowed" }, 409);
+  try {
+    const reader = { language: user.settings?.outputLanguage ?? "mixed", tone: user.settings?.tone ?? "friend" };
+    const out = await callLLM("plan_tidy", { topic: s.topicType, plan: plan.text, reader }, { sessionId: s._id, coupleId: s.coupleId, role: user.role });
+    const result = await editPlan(await refresh(s), user._id, rev, out.tidied.slice(0, PLAN_MAX), true);
+    if (result.status !== "ok") return json({ error: "not_allowed" }, 409);
+    return json(await buildView(result.session, user._id));
+  } catch (err) {
+    if (err instanceof LlmUnavailable) return json({ error: "assistant_break" }, 503);
+    throw err;
   }
 }
 

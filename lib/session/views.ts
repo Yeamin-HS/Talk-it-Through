@@ -7,7 +7,9 @@ import { isOnline, isPresent } from "@/lib/presence";
 import { AWAY_NOTICE_MS, isActive, stepOf, type CancelReason, type PauseKind, type SessionState, type TopicType } from "./machine";
 import type { SessionDoc } from "./store";
 import { aiStatus, type AiStatus } from "./ai";
-import { myQuestions, mySummary, readSharedView, type Question } from "./content";
+import { myQuestions, mySummary, readOptions, readPlan, readSharedView, type Question } from "./content";
+import type { OptionOut, SuggestionOut } from "@/lib/llm/schemas";
+import type { Choice } from "./machine";
 
 /** States that show the shared view (both confirmed it, §7.3). */
 const SHARED_STATES: SessionState[] = ["shared_review", "options_shown", "recommendation_shown", "planning", "wrap_up"];
@@ -55,6 +57,9 @@ export interface SessionView {
     rewriting: boolean;
     confirmed: boolean;
     fair: boolean;
+    wantsOptions: boolean;
+    wantsSuggestion: boolean;
+    planAgreed: boolean;
   };
   partner: {
     label: string;
@@ -70,9 +75,18 @@ export interface SessionView {
     clarified: boolean;
     confirmed: boolean;
     fair: boolean;
+    wantsOptions: boolean;
+    wantsSuggestion: boolean;
+    planAgreed: boolean;
   };
   /** Both confirmed summaries + insights, once both confirmed (shared_review on). */
   shared: SharedView | null;
+  /** Options (both asked) and the suggestion (both asked), in my language. */
+  options: { list: OptionOut[]; suggestion: SuggestionOut | null } | null;
+  /** The couple's shared plan while planning; `rev` must come back with every edit. */
+  plan: { text: string; rev: number; lastBy: "me" | "partner" | null; tidied: boolean } | null;
+  /** Who moved you both on, and how ("Write our own plan" / "We'll take it from here" / "Skip the plan"). */
+  choice: { byMe: boolean; kind: Choice } | null;
 }
 
 type Labels = Map<string, { label: string; role: Role }>;
@@ -106,6 +120,11 @@ export async function buildView(s: SessionDoc, viewerId: ObjectId, { content = t
     content && s.state === "clarifying" && (mine.questionCount ?? 0) > 0 ? await myQuestions(s._id, viewerId) : null;
   const sum = content && s.state === "reviewing_own" && mine.summaryAt ? await mySummary(s._id, viewerId) : null;
   const sv = content && SHARED_STATES.includes(s.state) && s.sharedAt ? await readSharedView(s._id, mine.role) : null;
+  const opts =
+    content && (s.state === "options_shown" || s.state === "recommendation_shown") && s.optionsAt
+      ? await readOptions(s._id, mine.role)
+      : null;
+  const planDoc = content && (s.state === "planning" || s.state === "wrap_up") ? await readPlan(s._id) : null;
   const labelOf = (role: Role) => (role === mine.role ? me?.label : partner?.label) ?? "";
   const shared: SharedView | null = sv && {
     A: { label: labelOf("A"), text: sv.summaries.A, edited: sv.summaries.editedA },
@@ -142,6 +161,9 @@ export async function buildView(s: SessionDoc, viewerId: ObjectId, { content = t
       rewriting: !!mine.rewriting,
       confirmed: !!mine.ownConfirmedAt,
       fair: !!mine.fairAt,
+      wantsOptions: !!mine.wantsOptions,
+      wantsSuggestion: !!mine.wantsSuggestion,
+      planAgreed: !!mine.planAgreedAt,
     },
     assistant: aiStatus(s),
     partner: {
@@ -158,7 +180,18 @@ export async function buildView(s: SessionDoc, viewerId: ObjectId, { content = t
       clarified: !!theirs.clarifiedAt,
       confirmed: !!theirs.ownConfirmedAt,
       fair: !!theirs.fairAt,
+      wantsOptions: !!theirs.wantsOptions,
+      wantsSuggestion: !!theirs.wantsSuggestion,
+      planAgreed: !!theirs.planAgreedAt,
     },
     shared,
+    options: opts && { list: opts.options, suggestion: s.suggestionAt ? opts.suggestion : null },
+    plan: planDoc && {
+      text: planDoc.text,
+      rev: planDoc.rev,
+      lastBy: planDoc.updatedBy ? (planDoc.updatedBy === mine.role ? "me" : "partner") : null,
+      tidied: !!planDoc.tidied,
+    },
+    choice: s.choice ? { byMe: s.choice.by.equals(viewerId), kind: s.choice.kind } : null,
   };
 }

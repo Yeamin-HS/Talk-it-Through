@@ -15,8 +15,8 @@ import { getCollection } from "@/lib/db";
 import type { UserDoc } from "@/lib/auth";
 import { LlmUnavailable, callLLM } from "@/lib/llm/provider";
 import { overlapsPrivate } from "@/lib/llm/overlap";
-import type { InsightsOut } from "@/lib/llm/schemas";
-import type { Reader } from "@/lib/llm/prompts";
+import type { InsightsOut, OptionOut, SuggestionOut } from "@/lib/llm/schemas";
+import type { Reader, SharedInput } from "@/lib/llm/prompts";
 import { logEvent } from "@/lib/log/events";
 import { ACTIVE_STATES, AI_GIVE_UP_MS, AI_RETRY_MS, isActive } from "./machine";
 import * as content from "./content";
@@ -25,7 +25,11 @@ import { getSession, pauseSession, refresh, type AiBreak, type Participant, type
 const LOCK_MS = 5 * 60_000; // longer than one job with all its retries
 const MAX_JOBS_PER_RUN = 6;
 
-export type AiJob = { kind: "clarify" | "summarize" | "rewrite"; i: number } | { kind: "shared_view" };
+export type AiJob =
+  | { kind: "clarify" | "summarize" | "rewrite"; i: number }
+  | { kind: "shared_view" }
+  | { kind: "options" }
+  | { kind: "recommend" };
 
 /** What the AI has to do next for this session, or null. Pure. */
 export function nextAiJob(s: SessionDoc): AiJob | null {
@@ -46,6 +50,9 @@ export function nextAiJob(s: SessionDoc): AiJob | null {
     if (i >= 0) return { kind: "rewrite", i };
     if (ps.every((p) => p.ownConfirmedAt) && !s.sharedAt) return { kind: "shared_view" };
   }
+  // T2: these states are only reached when both asked.
+  if (s.state === "options_shown" && !s.optionsAt) return { kind: "options" };
+  if (s.state === "recommendation_shown" && !s.suggestionAt) return { kind: "recommend" };
   return null;
 }
 
@@ -174,6 +181,8 @@ async function doJob(s: SessionDoc, job: AiJob) {
   const topic = s.topicType;
 
   if (job.kind === "shared_view") return sharedView(s, who);
+  if (job.kind === "options") return options(s, who);
+  if (job.kind === "recommend") return recommend(s, who);
 
   const p = s.participants[job.i];
   const me = who.get(p.userId.toHexString())!;
@@ -267,4 +276,57 @@ async function sharedView(s: SessionDoc, who: People) {
     { $set: { sharedAt: new Date() } },
   );
   if (!ok.modifiedCount) await content.deleteSharedView(s._id); // a summary was reopened meanwhile
+}
+
+// ---------- Options and suggestion (M7): input is the shared view only (spec §9.5) ----------
+
+async function sharedInput(s: SessionDoc, who: People): Promise<SharedInput | null> {
+  const v = await content.sharedViewDoc(s._id);
+  if (!v) return null;
+  const a = s.participants.find((p) => p.role === "A")!;
+  const b = s.participants.find((p) => p.role === "B")!;
+  const pa = who.get(a.userId.toHexString())!;
+  const pb = who.get(b.userId.toHexString())!;
+  return {
+    topic: s.topicType,
+    a: { name: pa.name, summary: v.confirmedSummaries.A, reader: pa.reader },
+    b: { name: pb.name, summary: v.confirmedSummaries.B, reader: pb.reader },
+    insights: { agree: v.agree, differ: v.differ, misunderstandings: v.misunderstandings },
+  };
+}
+
+async function allPrivateTexts(s: SessionDoc): Promise<string[]> {
+  const lists = await Promise.all(s.participants.map((p) => content.myPrivateTexts(s._id, p.userId)));
+  return lists.flat();
+}
+
+const optionTexts = (list: OptionOut[] | undefined) => (list ?? []).flatMap((o) => [o.title, o.why, o.asksOfA, o.asksOfB]);
+const suggestionTexts = (x: SuggestionOut | undefined) => (x ? [x.suggestion, x.reasoning, x.caveats] : []);
+
+async function options(s: SessionDoc, who: People) {
+  const input = await sharedInput(s, who);
+  if (!input) return;
+  const ctx = { sessionId: s._id, coupleId: s.coupleId };
+  const privates = await allPrivateTexts(s);
+  // §8.2: regenerate if an option repeats a private entry word for word; drop any that still do.
+  let out = await callLLM("options", input, ctx);
+  for (let tries = 1; tries < 3 && overlapsPrivate([...optionTexts(out.forA.options), ...optionTexts(out.forB?.options)], privates); tries++) {
+    out = await callLLM("options", input, ctx);
+  }
+  const clean = (list: OptionOut[]) => list.filter((o) => !overlapsPrivate(optionTexts([o]), privates));
+  await content.putOptions(s._id, clean(out.forA.options), out.forB && clean(out.forB.options));
+  await (await sessions()).updateOne({ _id: s._id }, { $set: { optionsAt: new Date() } });
+}
+
+async function recommend(s: SessionDoc, who: People) {
+  const input = await sharedInput(s, who);
+  const set = await content.optionSetDoc(s._id);
+  if (!input || !set) return;
+  const ctx = { sessionId: s._id, coupleId: s.coupleId };
+  const privates = await allPrivateTexts(s);
+  const req = { ...input, options: set.options };
+  let out = await callLLM("recommend", req, ctx);
+  if (overlapsPrivate([...suggestionTexts(out.forA), ...suggestionTexts(out.forB)], privates)) out = await callLLM("recommend", req, ctx);
+  await content.putSuggestion(s._id, out.forA, out.forB);
+  await (await sessions()).updateOne({ _id: s._id }, { $set: { suggestionAt: new Date() } });
 }

@@ -11,6 +11,7 @@ export function SessionBar({
   partnerLabel,
   partnerOnline,
   partnerStatus = partnerOnline ? "online" : "offline",
+  stepLabel,
   onHelp,
   onLeave,
   onPause,
@@ -19,6 +20,7 @@ export function SessionBar({
   partnerLabel: string;
   partnerOnline: boolean;
   partnerStatus?: string; // e.g. "online", "joined"
+  stepLabel?: string; // overrides the step's name, e.g. "Your plan" (M15)
   onHelp?: () => void;
   onLeave?: () => void;
   onPause?: () => void;
@@ -30,7 +32,7 @@ export function SessionBar({
       </div>
       <div className="mt-2.5 flex items-center gap-2.5 text-[13px] leading-[18px] text-ink-2">
         <span className="whitespace-nowrap">
-          Step {step} of 6 · {SESSION_STEPS[step - 1]}
+          Step {step} of 6 · {stepLabel ?? SESSION_STEPS[step - 1]}
         </span>
         <StepProgress step={step} />
         <span className="flex items-center gap-1.5 whitespace-nowrap">

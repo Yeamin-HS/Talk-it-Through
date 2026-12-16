@@ -1,5 +1,5 @@
 // One prompt builder per step (spec §9.5). Each step gets only what it needs (§9.2).
-import type { OwnSummaryOut, Step } from "../schemas.ts";
+import type { InsightsOut, OptionOut, OwnSummaryOut, Step } from "../schemas.ts";
 import { readerRules, system, tag, topicLine, type Prompt, type Reader, type Topic } from "./shared.ts";
 
 export type { Prompt, Reader, Topic } from "./shared.ts";
@@ -21,8 +21,42 @@ export interface Inputs {
     a: { name: string; summary: string; reader: Reader };
     b: { name: string; summary: string; reader: Reader };
   };
+  /** The shared view only (spec §9.5): both confirmed summaries + the insights. */
+  options: SharedInput;
+  recommend: SharedInput & { options: OptionOut[] };
+  plan_tidy: { topic: Topic; plan: string; reader: Reader };
   entry_check: { text: string };
 }
+
+export type SharedInput = {
+  topic: Topic;
+  a: { name: string; summary: string; reader: Reader };
+  b: { name: string; summary: string; reader: Reader };
+  insights: InsightsOut;
+};
+
+/** "forA is read by A… include forB only if B's settings differ" (DR8). */
+function perPerson(i: SharedInput, what: string): string {
+  const same = i.a.reader.language === i.b.reader.language && i.a.reader.tone === i.b.reader.tone;
+  return `- "forA" is read by ${i.a.name}. ${readerRules(i.a.reader)}
+- ${same ? `${i.b.name} has the same settings: leave out "forB".` : `Also write "forB", the same ${what} for ${i.b.name}. ${readerRules(i.b.reader)}`}`;
+}
+
+function sharedPicture(i: SharedInput): string {
+  const list = (title: string, items: string[]) => `${title}:\n${items.map((x) => `- ${x}`).join("\n") || "- (none)"}`;
+  return [
+    topicLine(i.topic),
+    tag("summary_a", i.a.summary),
+    tag("summary_b", i.b.summary),
+    list("Where they agree", i.insights.agree),
+    list("Where they differ", i.insights.differ),
+    list("Possible misunderstandings", i.insights.misunderstandings),
+  ].join("\n\n");
+}
+
+const NO_VERDICT = `- Never say or hint who is right, never blame, never rank one partner's needs above the other's.
+- Be practical and culturally aware (family duties, religion, travel, money in Bangladesh), without moralising.
+- Don't quote more than a few words of either summary.`;
 
 const OWN_SUMMARY_RULES = `Summary rules:
 - Write 2–4 short sentences in the FIRST PERSON, as this partner would say it ("I want…", "I feel…"). They will check it, and only if they confirm it will their partner see it.
@@ -93,6 +127,36 @@ ${readerRules(i.reader)}`),
       user: `${topicLine(i.topic)}\n\n${tag("summary_a", i.a.summary)}\n\n${tag("summary_b", i.b.summary)}`,
     };
   },
+
+  options: (i) => ({
+    system: system(`Task: both partners found the shared picture fair and BOTH asked for ideas. Offer 2 or 3 different, concrete options they could try.
+- Each option: a short "title", "why" it might help (one sentence, about both of them), "asksOfA": what it asks of ${i.a.name}, "asksOfB": what it asks of ${i.b.name}. Each option should ask something real of both.
+- The options are unranked: no "best", no order of preference, no recommendation.
+${NO_VERDICT}
+- Use the names (A is ${i.a.name}, B is ${i.b.name}).
+${perPerson(i, "options")}`),
+    user: sharedPicture(i),
+  }),
+
+  recommend: (i) => ({
+    system: system(`Task: the couple saw these options and BOTH asked you to suggest one. Suggest the one option (or a small blend of them) that seems most likely to help them both.
+- "suggestion": what you suggest, in one or two sentences. "reasoning": why, tied to what they BOTH said they need. "caveats": what to watch out for, or when another option might suit them better.
+- This is a suggestion, not a verdict: they can ignore it. It is never about who is right.
+${NO_VERDICT}
+${perPerson(i, "suggestion")}`),
+    user: `${sharedPicture(i)}\n\nThe options they saw:\n${i.options
+      .map((o, n) => `${n + 1}. ${o.title}: ${o.why} (asks of ${i.a.name}: ${o.asksOfA}; asks of ${i.b.name}: ${o.asksOfB})`)
+      .join("\n")}`,
+  }),
+
+  plan_tidy: (i) => ({
+    system: system(`Task: the couple wrote this plan together and asked you to tidy the wording.
+- Keep every point and its meaning. Don't add steps, promises, dates or advice. Don't drop anything.
+- Make it clear and short. A numbered list is fine if it has several steps.
+- Keep the language and script the plan is written in (Bangla, English or Banglish).
+${readerRules(i.reader)}`),
+    user: `${topicLine(i.topic)}\n\n${tag("plan", i.plan)}`,
+  }),
 
   entry_check: (i) => ({
     system: system(`Task: safety and heat check of one message (Bangla, English or Banglish).

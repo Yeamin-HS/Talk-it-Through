@@ -70,6 +70,9 @@ test("mocks are schema-valid for every step and use no quota", async () => {
     rewrite_own: { topic: "plan", summary: mockOutput("summarize_own", {} as never), explain: "x", reasons: [], reader },
     shared_view: { topic: "plan", a: { name: "A", summary: "x", reader }, b: { name: "B", summary: "y", reader } },
     entry_check: { text: "hello" },
+    options: {},
+    recommend: {},
+    plan_tidy: { topic: "plan", plan: "eid day 1 ammu, day 2 rafi's family", reader },
   };
   for (const step of STEPS) {
     assert.ok(SCHEMAS[step].safeParse(mockOutput(step, inputs[step] as never)).success, step);

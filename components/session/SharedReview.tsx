@@ -3,11 +3,10 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { InsightBlock } from "@/components/ui/InsightBlock";
-import { Note } from "@/components/ui/Note";
 import { PartnerStatusRow } from "@/components/ui/PartnerStatusRow";
 import { SummaryCard } from "@/components/ui/SummaryCard";
 import type { SessionView } from "@/lib/session/views";
-import { Caption, Working, type Act } from "./CoreBits";
+import { BothTap, Caption, Working, type Act } from "./CoreBits";
 
 // Screen 13 "Shared review" (spec §7.3 shared_review, DR2, DR3, T1). Both confirmed
 // summaries (with a content-free "edited" marker), then agree / differ /
@@ -65,10 +64,25 @@ export function SharedReview({ view, act }: { view: SessionView; act: Act }) {
           </>
         ) : p.fair ? (
           <>
-            <h2 className="text-heading text-ink">You both said this feels fair</h2>
-            <Note tone="AI">
-              Next you can ask for a few ideas, write your own plan, or take it from here. That part is coming soon.
-            </Note>
+            <div className="flex flex-col gap-1">
+              <h2 className="text-heading text-ink">You both said this feels fair</h2>
+              <p className="text-small text-ink-2">What would help now? Either of you can choose.</p>
+            </div>
+            <BothTap
+              title="Want a few ideas from the AI?"
+              label="Show options"
+              mine={view.me.wantsOptions}
+              theirs={p.wantsOptions}
+              partnerLabel={p.label}
+              onTap={() => run({ type: "want_options" })}
+              busy={busy}
+            />
+            <Button onClick={() => run({ type: "write_plan" })} disabled={busy}>
+              Write our own plan
+            </Button>
+            <Button variant="ghost" onClick={() => run({ type: "take_it_from_here" })} disabled={busy}>
+              We&apos;ll take it from here
+            </Button>
           </>
         ) : (
           <>

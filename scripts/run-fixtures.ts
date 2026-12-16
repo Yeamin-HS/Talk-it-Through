@@ -3,6 +3,7 @@
 //
 //   npm run fixtures -- --step summarize_own --ids m01,m02,m03 [--language mixed] [--tone friend] [--real]
 //   npm run fixtures -- --step shared_view --ids p01 --real
+//   npm run fixtures -- --step options --ids p01,p02 --real      (DR3: check for verdicts or blame)
 //
 // Without --real it uses the mocks (no Gemini calls). With --real it sets
 // LLM_MOCK=false for this run only, and still goes through the daily budget,
@@ -32,7 +33,7 @@ const fixtures: { messages: Msg[]; pairs: Pair[] } = JSON.parse(
 );
 
 const step = values.step as Step;
-const STEPS_OK: Step[] = ["put_into_words", "clarify", "summarize_own", "shared_view", "entry_check"];
+const STEPS_OK: Step[] = ["put_into_words", "clarify", "summarize_own", "shared_view", "options", "entry_check"];
 if (!STEPS_OK.includes(step)) fail(`--step must be one of ${STEPS_OK.join(", ")}`);
 if (!OUTPUT_LANGUAGES.includes(values.language as OutputLanguage)) fail("--language: mixed | english | bangla");
 if (!TONES.includes(values.tone as Tone)) fail("--tone: friend | advisor");
@@ -42,7 +43,7 @@ if (!ids.length || ids.length > MAX_ITEMS) fail(`--ids: 1 to ${MAX_ITEMS} fixtur
 process.env.LLM_MOCK = values.real ? "false" : "true";
 const reader = { language: values.language as OutputLanguage, tone: values.tone as Tone };
 const byId = new Map(fixtures.messages.map((m) => [m.id, m]));
-const known = step === "shared_view" ? fixtures.pairs.map((p) => p.id) : [...byId.keys()];
+const known = step === "shared_view" || step === "options" ? fixtures.pairs.map((p) => p.id) : [...byId.keys()];
 for (const id of ids) if (!known.includes(id)) fail(`unknown fixture id for ${step}: ${id}`);
 
 function fail(msg: string): never {
@@ -51,10 +52,20 @@ function fail(msg: string): never {
 }
 
 async function runOne(id: string): Promise<{ input: string; output: unknown }> {
-  if (step === "shared_view") {
+  if (step === "shared_view" || step === "options") {
     const p = fixtures.pairs.find((x) => x.id === id) ?? fail(`unknown pair ${id}`);
     const a = byId.get(p.a)!;
     const b = byId.get(p.b)!;
+    if (step === "options") {
+      // Stand-in shared view: the messages as "confirmed summaries", no insights.
+      const output = await callLLM("options", {
+        topic: p.topic,
+        a: { name: a.speaker, summary: a.text, reader },
+        b: { name: b.speaker, summary: b.text, reader },
+        insights: { agree: [], differ: [], misunderstandings: [] },
+      });
+      return { input: `A (${a.speaker}): ${a.text}\nB (${b.speaker}): ${b.text}`, output };
+    }
     // Stand-in "confirmed summaries": the fixture messages themselves (first person).
     const output = await callLLM("shared_view", {
       topic: p.topic,
@@ -77,7 +88,7 @@ async function runOne(id: string): Promise<{ input: string; output: unknown }> {
 
 async function main() {
   const day = new Date().toLocaleDateString("sv"); // local YYYY-MM-DD
-  const file = new URL(`../tests/fixtures/results-${day}.md`, import.meta.url);
+  const file = new URL(`../tests/fixtures/results-${day}${values.real ? "" : "-mock"}.md`, import.meta.url); // mock runs never mix with real results
   if (!existsSync(file)) {
     writeFileSync(
       file,

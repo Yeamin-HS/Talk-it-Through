@@ -146,6 +146,9 @@ export function checkTransition(s: MachineSession, to: SessionState, now = Date.
 export const AUTO_ADVANCE: readonly [SessionState, SessionState][] = [
   ["check_in", "telling"],
   ["clarifying", "reviewing_own"],
+  ["shared_review", "options_shown"], // both found it fair and both tapped Show options (T2)
+  ["options_shown", "recommendation_shown"], // both tapped Suggest one (T2)
+  ["planning", "wrap_up"], // both tapped We agree
 ];
 
 // ---------- Session step (SessionBar / web stepper, DESIGN.md §2) ----------
@@ -176,5 +179,11 @@ export const NOTE_MAX = 280;
 export const SIDE_MAX = 4000; // "Your side"
 export const ANSWER_MAX = 1000; // a clarify answer or an "Explain to the AI" correction
 export const SUMMARY_MAX = 1500; // "Edit myself"
+export const PLAN_MAX = 2000; // the couple's plan
 export const EXPLAIN_REASONS = ["too_strong", "missed_something", "wrong_feeling"] as const;
+/** One partner's choice that moves both on (T3: either may step away from the AI):
+ *  "Write our own plan", "We'll take it from here", "Skip the plan". */
+export const CHOICES = ["plan", "done", "skip_plan"] as const;
+export type Choice = (typeof CHOICES)[number];
+
 export const HIGH_TENSION = 4; // check-in 4 (Tense) or 5 (Very tense) → offer a cool-down

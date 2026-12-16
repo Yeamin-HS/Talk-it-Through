@@ -6,7 +6,8 @@
 import type { ObjectId } from "mongodb";
 import { getCollection } from "@/lib/db";
 import type { Role } from "@/lib/auth";
-import type { InsightsOut, OwnSummaryOut } from "@/lib/llm/schemas";
+import { MongoServerError } from "mongodb";
+import type { InsightsOut, OptionOut, OwnSummaryOut, SuggestionOut } from "@/lib/llm/schemas";
 
 const PURGE_MS = 24 * 60 * 60_000;
 const purgeAfter = () => new Date(Date.now() + PURGE_MS);
@@ -38,6 +39,29 @@ export interface SharedViewDoc extends InsightsOut {
   confirmedSummaries: { A: string; B: string; editedA: boolean; editedB: boolean };
   forB?: InsightsOut; // B's own output language / tone, when it differs from A's (DR8)
   createdAt: Date;
+  purgeAfter: Date;
+}
+
+/** Options and the suggestion (shared: both asked for them, T2). */
+export interface OptionSetDoc {
+  sessionId: ObjectId;
+  options: OptionOut[]; // A's output language / tone
+  forB?: OptionOut[]; // B's, when B's settings differ (DR8)
+  suggestion?: SuggestionOut;
+  suggestionForB?: SuggestionOut;
+  createdAt: Date;
+  purgeAfter: Date;
+}
+
+/** The couple's own plan (shared; both can edit). `rev` stops one edit silently
+ *  overwriting the other's: a write must name the revision it was based on. */
+export interface PlanDoc {
+  sessionId: ObjectId;
+  text: string;
+  rev: number;
+  updatedBy?: Role;
+  tidied?: boolean; // the last change was "Tidy the wording"
+  updatedAt: Date;
   purgeAfter: Date;
 }
 
@@ -151,4 +175,70 @@ export async function readSharedView(sessionId: ObjectId, role: Role) {
 
 export async function deleteSharedView(sessionId: ObjectId) {
   await (await shared()).deleteOne({ sessionId });
+}
+
+/** The stored shared view (for the options / recommend steps). */
+export async function sharedViewDoc(sessionId: ObjectId) {
+  return (await shared()).findOne({ sessionId });
+}
+
+// ---------- Options and suggestion (both asked) ----------
+
+const optionSets = () => getCollection<OptionSetDoc>("optionSets");
+
+export async function putOptions(sessionId: ObjectId, forA: OptionOut[], forB?: OptionOut[]) {
+  await (await optionSets()).replaceOne(
+    { sessionId },
+    { sessionId, options: forA, ...(forB && { forB }), createdAt: new Date(), purgeAfter: purgeAfter() },
+    { upsert: true },
+  );
+}
+
+export async function putSuggestion(sessionId: ObjectId, forA: SuggestionOut, forB?: SuggestionOut) {
+  await (await optionSets()).updateOne({ sessionId }, { $set: { suggestion: forA, ...(forB && { suggestionForB: forB }) } });
+}
+
+export async function optionSetDoc(sessionId: ObjectId) {
+  return (await optionSets()).findOne({ sessionId });
+}
+
+/** Options (and the suggestion, if any) as `role` reads them. */
+export async function readOptions(sessionId: ObjectId, role: Role) {
+  const o = await optionSetDoc(sessionId);
+  if (!o) return null;
+  const b = role === "B";
+  return {
+    options: (b && o.forB) || o.options,
+    suggestion: (b && o.suggestionForB) || o.suggestion || null,
+  };
+}
+
+// ---------- The couple's plan (both write it) ----------
+
+const plans = () => getCollection<PlanDoc>("plans");
+
+/** Creates the empty plan when planning starts (no-op if it exists). */
+export async function startPlan(sessionId: ObjectId) {
+  try {
+    await (await plans()).updateOne(
+      { sessionId },
+      { $setOnInsert: { sessionId, text: "", rev: 0, updatedAt: new Date(), purgeAfter: purgeAfter() } },
+      { upsert: true },
+    );
+  } catch (err) {
+    if (!(err instanceof MongoServerError && err.code === 11000)) throw err; // created by the other partner
+  }
+}
+
+export async function readPlan(sessionId: ObjectId) {
+  return (await plans()).findOne({ sessionId });
+}
+
+/** Saves the plan if it is still at `rev`. Returns the new revision, or null on a conflict. */
+export async function writePlan(sessionId: ObjectId, rev: number, text: string, by: Role, tidied = false): Promise<number | null> {
+  const res = await (await plans()).updateOne(
+    { sessionId, rev },
+    { $set: { text, rev: rev + 1, updatedBy: by, tidied, updatedAt: new Date() } },
+  );
+  return res.modifiedCount ? rev + 1 : null;
 }

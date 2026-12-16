@@ -16,6 +16,8 @@ const EXTRA: Record<string, IndexDescription[]> = {
   privateEntries: [{ key: { sessionId: 1, authorId: 1, kind: 1 } }],
   privateSummaries: [{ key: { sessionId: 1, authorId: 1 }, unique: true }],
   sharedViews: [{ key: { sessionId: 1 }, unique: true, name: "one_shared_view_per_session" }],
+  optionSets: [{ key: { sessionId: 1 }, unique: true, name: "one_option_set_per_session" }],
+  plans: [{ key: { sessionId: 1 }, unique: true, name: "one_plan_per_session" }],
 };
 
 const INDEXES: Record<string, IndexDescription[]> = {

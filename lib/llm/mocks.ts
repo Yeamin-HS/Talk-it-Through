@@ -47,6 +47,41 @@ const MOCKS: { [S in Step]: (i: Inputs[S]) => Output<S> } = {
     },
   }),
 
+  options: () => ({
+    forA: {
+      options: [
+        {
+          title: "Split Eid between both families",
+          why: "Each family gets time on Eid itself.",
+          asksOfA: "Agree on travel times early.",
+          asksOfB: "Spend day 2 with the other family.",
+        },
+        {
+          title: "Take turns, starting with the parent who is alone",
+          why: "Responds to this year's worry and makes the turn clear for next year.",
+          asksOfA: "Accept this year's order.",
+          asksOfB: "Commit to the other family first next Eid.",
+        },
+        {
+          title: "Agree a date to decide by",
+          why: "Addresses the last-minute feeling you both described.",
+          asksOfA: "Share your plans by the date.",
+          asksOfB: "Share your plans by the date too.",
+        },
+      ],
+    },
+  }),
+
+  recommend: () => ({
+    forA: {
+      suggestion: "Try taking turns this year, and agree a date to decide next Eid's plan.",
+      reasoning: "It answers this year's worry about a parent being alone, and the date answers the last-minute feeling you both mentioned.",
+      caveats: "If travel on Eid day is hard, splitting the days may suit you better.",
+    },
+  }),
+
+  plan_tidy: (i) => ({ tidied: tidy(i.plan) }),
+
   entry_check: (i) => {
     const flag = screenText(i.text);
     return { heat: flag === "none" ? "low" : "high", flag, confidence: flag === "none" ? 0.6 : 0.9 };

@@ -6,7 +6,7 @@
 import { MongoServerError, ObjectId } from "mongodb";
 import { getCollection } from "@/lib/db";
 import type { Role, UserDoc } from "@/lib/auth";
-import { addEntry, deleteSharedView, editSummaryText, setSummaryConfirmed } from "./content";
+import { addEntry, deleteSharedView, editSummaryText, readPlan, setSummaryConfirmed, startPlan, writePlan } from "./content";
 import {
   AUTO_ADVANCE,
   AUTO_PAUSE_MS,
@@ -16,6 +16,7 @@ import {
   checkTransition,
   isActive,
   type CancelReason,
+  type Choice,
   type MachineParticipant,
   type PauseKind,
   type SessionState,
@@ -62,6 +63,9 @@ export interface SessionDoc {
   planSkipped?: boolean;
   wrapUpAt?: Date;
   sharedAt?: Date; // the shared view exists (both confirmed, shared_view done)
+  optionsAt?: Date; // the options exist (M7)
+  suggestionAt?: Date; // the suggestion exists (M7)
+  choice?: { by: ObjectId; kind: Choice; at: Date }; // who moved you both on, and how (shown to both)
   ai?: { lockUntil?: Date; brk?: AiBreak }; // the AI worker's lock and break (lib/session/ai.ts)
   createdAt: Date;
   startedAt?: Date;
@@ -76,6 +80,7 @@ export async function getSession(id: ObjectId): Promise<SessionDoc | null> {
 
 /** Moves `from → to` if the state is still `from`. Bumps version. */
 async function move(s: SessionDoc, to: SessionState, set: Record<string, unknown> = {}, unset: Record<string, ""> = {}) {
+  if (to === "wrap_up" && !s.wrapUpAt) set = { wrapUpAt: new Date(), ...set }; // starts the 10-minute wrap-up clock
   return (await sessions()).findOneAndUpdate(
     { _id: s._id, state: s.state },
     { $set: { state: to, ...set }, $inc: { version: 1 }, ...(Object.keys(unset).length && { $unset: unset }) },
@@ -425,10 +430,78 @@ export async function somethingMissing(s: SessionDoc, userId: ObjectId): Promise
   const reopened = { ...s, participants: s.participants.map((p, i) => (i === g.i ? { ...p, ownConfirmedAt: undefined } : p)) };
   if (!checkTransition(reopened, "reviewing_own").ok) return { status: "not_allowed", reason: "illegal" };
 
-  const fair = Object.fromEntries(s.participants.map((_, i) => [`participants.${i}.fairAt`, ""] as const));
+  const fair = Object.fromEntries(
+    s.participants.flatMap((_, i) => [[`participants.${i}.fairAt`, ""], [`participants.${i}.wantsOptions`, ""]] as const),
+  );
   const moved = await move(s, "reviewing_own", {}, { [`participants.${g.i}.ownConfirmedAt`]: "", sharedAt: "", ...fair });
   if (!moved) return { status: "not_allowed", reason: "changed" };
   await setSummaryConfirmed(s._id, userId, false);
   await deleteSharedView(s._id);
   return { status: "ok", session: moved };
+}
+
+// ---------- Options, suggestion and plan (M7) ----------
+
+/** "Show options": needs both partners (T2); moves on by itself when both found it fair and both asked. */
+export async function wantOptions(s: SessionDoc, userId: ObjectId): Promise<ActionResult> {
+  const g = gate(s, userId, "shared_review");
+  if ("error" in g) return { status: "not_allowed", reason: g.error };
+  const p = s.participants[g.i];
+  if (!p.fairAt || p.wantsOptions) return { status: "not_allowed", reason: "fair_first" };
+  return update(s, { [`participants.${g.i}.fairAt`]: { $exists: true } }, { $set: { [`participants.${g.i}.wantsOptions`]: true } });
+}
+
+/** "Suggest one": needs both partners (T2), and the options must be there. */
+export async function wantSuggestion(s: SessionDoc, userId: ObjectId): Promise<ActionResult> {
+  const g = gate(s, userId, "options_shown");
+  if ("error" in g) return { status: "not_allowed", reason: g.error };
+  if (!s.optionsAt || s.participants[g.i].wantsSuggestion) return { status: "not_allowed", reason: "no_options_yet" };
+  return update(s, { optionsAt: { $exists: true } }, { $set: { [`participants.${g.i}.wantsSuggestion`]: true } });
+}
+
+const CHOICE_TARGET: Record<Choice, SessionState> = { plan: "planning", done: "wrap_up", skip_plan: "wrap_up" };
+
+/** "Write our own plan" / "We'll take it from here" / "Skip the plan": either partner (T3).
+ *  The other sees who chose it. */
+export async function choose(s: SessionDoc, userId: ObjectId, kind: Choice): Promise<ActionResult> {
+  if (idx(s, userId) < 0) return { status: "not_allowed", reason: "not_participant" };
+  if ((kind === "skip_plan") !== (s.state === "planning")) return { status: "not_allowed", reason: "wrong_state" };
+  const to = CHOICE_TARGET[kind];
+  const next = kind === "skip_plan" ? { ...s, planSkipped: true } : s;
+  const check = checkTransition(next, to);
+  if (!check.ok) return { status: "not_allowed", reason: check.reason };
+  if (to === "planning") await startPlan(s._id);
+  const moved = await move(s, to, { choice: { by: userId, kind, at: new Date() }, ...(kind === "skip_plan" && { planSkipped: true }) });
+  return moved ? { status: "ok", session: moved } : { status: "not_allowed", reason: "changed" };
+}
+
+/** Any change to the plan clears both "We agree" taps: you always agree to the same text. */
+const clearAgreed = (s: SessionDoc) =>
+  Object.fromEntries(s.participants.map((_, i) => [`participants.${i}.planAgreedAt`, ""] as const));
+
+/** Saves the shared plan if nobody changed it since `rev` (else "changed": reload and merge). */
+export async function editPlan(s: SessionDoc, userId: ObjectId, rev: number, text: string, tidied = false): Promise<ActionResult> {
+  const g = gate(s, userId, "planning");
+  if ("error" in g) return { status: "not_allowed", reason: g.error };
+  const saved = await writePlan(s._id, rev, text, s.participants[g.i].role, tidied);
+  if (saved === null) return { status: "not_allowed", reason: "plan_changed" };
+  return update(s, {}, { $unset: clearAgreed(s) });
+}
+
+/** "We agree" with the plan at revision `rev`, the one this partner is looking at. */
+export async function agreePlan(s: SessionDoc, userId: ObjectId, rev: number): Promise<ActionResult> {
+  const g = gate(s, userId, "planning");
+  if ("error" in g) return { status: "not_allowed", reason: g.error };
+  const plan = await readPlan(s._id);
+  if (!plan || plan.rev !== rev) return { status: "not_allowed", reason: "plan_changed" };
+  if (!plan.text.trim()) return { status: "not_allowed", reason: "empty_plan" };
+  if (s.participants[g.i].planAgreedAt) return { status: "not_allowed", reason: "already_agreed" };
+  const key = `participants.${g.i}.planAgreedAt`;
+  const r = await update(s, { [key]: { $exists: false } }, { $set: { [key]: new Date() } });
+  // The partner may have edited in between: an agreement only counts for the text it was given to.
+  if (r.status === "ok" && (await readPlan(s._id))?.rev !== rev) {
+    await (await sessions()).updateOne({ _id: s._id, state: "planning" }, { $unset: { [key]: "" }, $inc: { version: 1 } });
+    return { status: "not_allowed", reason: "plan_changed" };
+  }
+  return r;
 }
