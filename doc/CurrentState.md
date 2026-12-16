@@ -9,7 +9,7 @@
 
 ## 🟨 Now
 
-Nothing in progress. **M3 is done; M4 is next.** UI follows the Figma file (see "Design" below).
+Nothing in progress. **M4 is done; M5 is next.** UI follows `design/DESIGN.md` + `design/screens/` (see "Design" below).
 
 ## ✅ Done
 
@@ -19,6 +19,7 @@ Nothing in progress. **M3 is done; M4 is next.** UI follows the Figma file (see 
 | M1 | Skeleton, config, MongoDB connection | 2026-12-12 | See below |
 | M2 | Credential auth, couple accounts, seed script | 2026-12-14 | See below |
 | M3 | Waiting room and presence | 2026-12-14 | See below |
+| M4 | State machine, sync, pause and leave | 2026-12-14 | See below |
 
 **M1 details**
 - Next.js 16 (App Router, TypeScript) + Tailwind 4, set up by hand (no create-next-app)
@@ -54,7 +55,7 @@ Nothing in progress. **M3 is done; M4 is next.** UI follows the Figma file (see 
 - ✅ `tsc --noEmit` and `next build` pass
 - ✅ 10/10 auth tests pass against Atlas: no sign-up route; unknown user gets neutral 401; cookie flags; `/me` has no hash; token not stored in plain; login → consent → home gating; second device revokes first (`replaced`); B in A's browser replaces A; logout deletes the session; 5 failures lock for 10 min and unlock after; unknown usernames lock too; bcrypt-only hashes; `credentials/` git-ignored
 - ✅ Seed script tested on a throwaway couple C990: create, re-run skips, `--reset`, seeded password logs in (case and spaces ignored). Test data and CSV removed; the DB currently has **no** couples.
-- ⬜ `c02-a` gets 404 on C01 session URLs: guard is built, but no session routes exist yet. Verify in M3.
+- ✅ `c02-a` gets 404 on C01 session URLs: verified in M3 (`tests/waiting.test.ts`).
 
 ## 🎨 Design
 
@@ -108,12 +109,27 @@ Nothing in progress. **M3 is done; M4 is next.** UI follows the Figma file (see 
 - ✅ Two isolated headless Chrome profiles through the real UI (390 and 1280): A starts → waiting room "Not online yet" → B opens Home, A sees "Online · not joined yet" in < 1 s → B taps Join now → both show "You're both here" (A 1.7 s, B 0.8 s at 390; 1.4 s at 1280). Not now: A sees "Nusrat can't join right now" within 1 s. Screenshots compared with the Figma frames.
 - Test data removed; the DB has no couples. Run `npm run seed:couples -- --count 2` for C01/C02 before trying it by hand.
 
+**M4 details**
+- `lib/session/machine.ts` (pure, no DB): all 14 states, the full transition table from §7.3, and a **guard** per gated move (both checked in / submitted / answered / confirmed / found it fair / asked for options / asked for a suggestion / agreed or skipped the plan / finished or 10-min timeout). `paused` resumes **only to `prevState`**, with both ready **and** present. Pause and safety stop are allowed from every active state (T3, §8.7). Also: timing constants (20 s present, 45 s notice, 2 min auto-pause, 30 min wait, 10 min wrap-up), `AUTO_ADVANCE` (check_in → telling for now; M6 adds more), `stepOf()` for the 6 steps. `isPresent` moved here (re-exported by `lib/presence.ts`).
+- `lib/session/store.ts`: `refresh()` now applies every rule in a loop: waiting timeout/auto-start, **offline auto-pause after 2 min**, auto-advance, and **resume** when both are ready and here. Actions: `checkIn(rating, cooldown)`, `pause`, `leave` (active or paused → paused, kind `leave`), `ready`. Entering a pause records `prevState` and `pause {by, kind, at}` and clears everyone's "ready"; resuming clears them again.
+- New stored fields: `participants[].checkIn {rating, at}`, `clarifiedAt`, `doneAt`; session `pause`, `planSkipped`, `wrapUpAt` (spec §7.4 updated).
+- `/api/session/[id]/action`: `check_in` | `pause` | `leave` | `ready` (plus M3's `cancel` | `not_now`), validated with zod, refused with 409 in the wrong state. `/state?since=<version>` returns `{ unchanged, version, presence, away }` when nothing changed.
+- View (`lib/session/views.ts`): `step`, `pause {byMe, kind, at, resumeTo}`, `me.checkIn` (own rating only), `me.ready`, `partner.checkedIn / ready / away`. **The partner's check-in rating is never sent** (only "checked in").
+- UI: active states use `SessionShell` (mobile SessionBar; web header + stepper + WHO'S HERE rail). **Check-in (07)**: 1–5 tiles; the cool-down card shows only to whoever picked 4–5 ("Nusrat will pause with you"); partner row is status only; after Continue, "Waiting for Nusrat to check in". **Pause (18)**: dark tokens, breathing circle (in 4 s / out 6 s, off with reduced motion), 2:00 timer, ready states, I'm ready / Leave for now; labels "Paused by…", "Cool-down started by…", "…left for now", "…seems to be offline". Help sheet (support contacts, **numbers unverified: D5**) and Leave confirmation sheet. 45 s offline notice in the session. Steps after check-in show a "coming soon" placeholder until M6.
+
+**M4 checks**
+- ✅ `npm run test:machine`: 13/13 — every allowed transition passes with its gate met, every gated one fails without it, one partner alone never opens a gate, **all 149 other state pairs are rejected**, resume only to the previous state with both ready and present, pause/safety stop from every active state, wrap-up timeout, step mapping
+- ✅ `tests/session.test.ts` (live server): 10/10 — check-in privacy (no rating in the partner's view) and auto-advance, validation and once-only, cool-down pause and resume, **either partner can pause and leave in all 9 active states and it resumes to the same state**, leave keeps the session open from Home, offline notice at 45 s and auto-pause at 2 min, resume blocked if a ready partner went away, wrong-state actions refused, `?since=`, another couple gets 404 on every action
+- ✅ `npm test` 42/42 (machine 13 + auth 10 + waiting 9 + session 10); `tsc` and `next build` pass
+- ✅ Two isolated browsers through the real UI at 390 and 1280: join → check-in (cool-down card only for the tense partner) → cool-down pause for both → both "I'm ready" → resumed → Pause → Leave (leaver goes Home, partner sees "Rafi left for now"). Compared with M07/W07 and M18.
+
 ## ⏭️ Next
 
-**M4: State machine and sync**
-- Complete `lib/session/machine.ts` (all transitions + guards) and `tests/machine.test.ts`
-- `/action` for pause, leave, resume, check-in; `/state?since=<version>`; offline detection (45 s notice, 2 min → paused); check-in and cool-down
-- UI: screens 07 (check-in) and 18 (pause, dark tokens) from `design/screens/`, inside `SessionShell` (SessionBar + web rails are ready in `components/ui/`)
+**M5: LLM layer and language fixtures**
+- `lib/llm/provider.ts` with **mock mode first** (`LLM_MOCK=true`, `lib/llm/mocks.ts`), model routing, daily budget (`llmUsage`), per-minute pacing, retry/fallback, logging without content (§9.2)
+- Schemas + prompts: clarify, summarize_own, rewrite_own, shared_view, entry_check; local safety keyword screen (§9.3)
+- Fixtures with `LLM_MOCK=false` in small batches (≤ 15 calls/day on the free tier)
+- Done: with mock on, a whole flow makes zero Gemini calls; a simulated 429 shows the break message and recovers
 
 ## 📋 All milestones
 
@@ -121,9 +137,9 @@ Nothing in progress. **M3 is done; M4 is next.** UI follows the Figma file (see 
 |---|---|---|
 | M1 | Skeleton, config, MongoDB connection | ✅ done |
 | M2 | Credential auth, couple accounts, seed script | ✅ done |
-| M3 | Waiting room and presence | ⬜ todo (next) |
-| M4 | Session state machine, sync, pause and leave | ⬜ todo |
-| M5 | LLM layer and language fixtures | ⬜ todo |
+| M3 | Waiting room and presence | ✅ done |
+| M4 | Session state machine, sync, pause and leave | ✅ done |
+| M5 | LLM layer and language fixtures | ⬜ todo (next) |
 | M6 | Core loop: tell, clarify, own summary, shared view | ⬜ todo |
 | M7 | Options, recommendation, couple plan | ⬜ todo |
 | M8 | Calm and safety: heat check, safety stop, help | ⬜ todo |

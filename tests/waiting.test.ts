@@ -64,8 +64,9 @@ test("A starts: waiting, 'hasn't joined' data and B's presence state", async () 
   v = await state(A, data.id);
   assert.deepEqual([v.partner.joined, v.partner.presence], [false, "online"]); // online but not joined
 
-  // The view carries presence only: no ids, timestamps or other fields.
-  assert.deepEqual(Object.keys(v.partner).sort(), ["joined", "label", "presence", "role"]);
+  // The partner part of the view is status only (yes/no flags, presence): no ids, timestamps or content.
+  assert.deepEqual(Object.keys(v.partner).sort(), ["away", "checkedIn", "joined", "label", "presence", "ready", "role"]);
+  for (const k of ["away", "checkedIn", "joined", "ready"]) assert.equal(typeof v.partner[k], "boolean", k);
   assert.ok(!JSON.stringify(v).match(/userId|lastSeenAt|joinedAt|[a-f0-9]{24}(?!")/));
 });
 

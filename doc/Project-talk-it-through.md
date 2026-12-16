@@ -13,7 +13,7 @@
 | M1 | Skeleton, config, MongoDB connection | ✅ done | 2026-12-12: `/api/health` returns `{ db: "ok" }` against Atlas; indexes created; Gemini key and all 4 model IDs verified. |
 | M2 | Credential auth, couple accounts, seed script | ✅ done | 2026-12-14: `npm run test:auth` passes 10/10 against Atlas (no sign-up, single device, lockout, bcrypt only, consent gate). The cross-couple 404 guard is built (`findSessionForUser`); its route-level check runs in M3, when session routes exist. |
 | M3 | Waiting room and presence ("your partner hasn't joined yet") | ✅ done | 2026-12-14: `npm test` 19/19 (auth + waiting room) against Atlas; two isolated browsers reach check_in together (A 1.7 s / B 0.8 s after Join at 390 px; 1.4 s at 1280 px). UI from Figma M04–M06 / W04–W06. |
-| M4 | Session state machine, sync, pause and leave | ⬜ todo | |
+| M4 | Session state machine, sync, pause and leave | ✅ done | 2026-12-14: `machine.test.ts` 13/13 (every allowed transition with its gate met and unmet, all 149 other pairs rejected); `npm test` 42/42. Check-in (07) and Pause (18) built and checked in two browsers at 390 and 1280. |
 | M5 | LLM layer and language fixtures | ⬜ todo | |
 | M6 | Core loop: tell, clarify, own summary, shared view | ⬜ todo | **Minimum demoable prototype** |
 | M7 | Options, recommendation, couple plan | ⬜ todo | |
@@ -284,10 +284,14 @@ any active → safety_stop     (§8.7)
 sessions: { _id, coupleId, topicType: "disagreement"|"decision"|"plan"|"checkin",
             state, prevState?, version: number,            // bump on every change (polling)
             startedBy: userId, noteToPartner?: string,      // DR7, shown on join screen
-            participants: [{ userId, role, joinedAt?, lastSeenAt?, checkIn?, submittedAt?,
-                             ownConfirmedAt?, fairAt?, wantsOptions?, wantsSuggestion?,
-                             planAgreedAt?, readyAt?, saveChoice?, deleteBoth? }],
-            heat?: "low"|"medium"|"high", createdAt, closedAt?, purgeAfter? }
+            participants: [{ userId, role, joinedAt?, lastSeenAt?, checkIn?: { rating, at },
+                             submittedAt?, clarifiedAt?, ownConfirmedAt?, fairAt?, wantsOptions?,
+                             wantsSuggestion?, planAgreedAt?, readyAt?, doneAt?, saveChoice?, deleteBoth? }],
+            open?: true,                                    // unique per couple while not closed/cancelled
+            cancelReason?: "cancel"|"not_now"|"timeout",
+            pause?: { by: userId, kind: "pause"|"cooldown"|"leave"|"offline", at },
+            planSkipped?, wrapUpAt?,
+            heat?: "low"|"medium"|"high", createdAt, startedAt?, closedAt?, purgeAfter? }
 
 // PRIVATE (author-only) — §8
 privateEntries:   { _id, sessionId, authorId, kind: "side"|"clarify_answer"|"ideas",
@@ -535,7 +539,7 @@ Review by hand that the meaning is preserved, the script is mirrored and there's
 - [ ] DR2: the shared view is blocked until both confirm; an edit shows only a marker.
 - [ ] DR3: options and suggestion each need both taps; 10 sampled outputs have no verdict or blame.
 - [ ] DR4: login to session start takes 4 taps or fewer for the joining partner; voice works on Android Chrome.
-- [ ] DR5: either partner can pause or leave in any active state; a safety cue triggers a private help screen and the partner sees no reason.
+- [ ] DR5: either partner can pause or leave in any active state; a safety cue triggers a private help screen and the partner sees no reason. *(Pause/leave in every active state: verified in M4, `tests/session.test.ts`. Safety cue: M8.)*
 - [ ] DR6: a session closed without a joint save leaves only `events` and `surveys`; `privacy.test.ts` passes.
 - [ ] DR7: B sees A's own note on the join screen; Not now is gentle.
 - [ ] DR8: fixtures pass review; each partner gets their own output language.

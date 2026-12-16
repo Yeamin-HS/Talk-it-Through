@@ -4,10 +4,16 @@ import { buildView } from "@/lib/session/views";
 
 export const dynamic = "force-dynamic";
 
-// GET /api/session/:id/state -> this user's view (polled every 2 s).
-// M4 adds ?since=<version> to skip unchanged responses.
-export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+// GET /api/session/:id/state[?since=<version>] -> this user's view (polled every 2 s).
+// If nothing changed since <version>, a tiny reply with only the live presence
+// fields (presence changes don't bump the version).
+export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const r = await loadSession(params);
   if ("res" in r) return r.res;
-  return json(await buildView(await refresh(r.session), r.user._id));
+  const view = await buildView(await refresh(r.session), r.user._id);
+  const since = Number(new URL(req.url).searchParams.get("since"));
+  if (Number.isInteger(since) && since === view.version) {
+    return json({ unchanged: true, version: view.version, presence: view.partner.presence, away: view.partner.away });
+  }
+  return json(view);
 }

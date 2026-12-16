@@ -100,6 +100,19 @@
   color: var(--color-ink);
 }
 
+/* Pause screen breathing circle: in for 4 s, out for 6 s (screen 18). */
+@keyframes breathe {
+  0% { transform: scale(0.82); }
+  40% { transform: scale(1); }
+  100% { transform: scale(0.82); }
+}
+.animate-breathe {
+  animation: breathe 10s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-breathe { animation: none; }
+}
+
 html {
   font-size: 16px;
 }

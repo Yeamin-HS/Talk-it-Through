@@ -7,16 +7,13 @@
 // Only presence is ever shown to the partner, never what they are doing.
 import type { ObjectId } from "mongodb";
 import { getCollection } from "@/lib/db";
+import { isPresent } from "@/lib/session/machine";
 
-export const PRESENT_MS = 20_000;
+export { PRESENT_MS, isPresent } from "@/lib/session/machine";
 
 interface PresenceDoc {
   _id: ObjectId; // userId
   lastSeenAt: Date;
-}
-
-export function isPresent(lastSeenAt: Date | undefined, now = Date.now()): boolean {
-  return !!lastSeenAt && now - lastSeenAt.getTime() < PRESENT_MS;
 }
 
 export async function touchPresence(userId: ObjectId): Promise<void> {

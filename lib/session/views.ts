@@ -4,7 +4,7 @@ import type { ObjectId } from "mongodb";
 import { getCollection } from "@/lib/db";
 import type { Role, UserDoc } from "@/lib/auth";
 import { isOnline, isPresent } from "@/lib/presence";
-import type { CancelReason, SessionState, TopicType } from "./machine";
+import { AWAY_NOTICE_MS, isActive, stepOf, type CancelReason, type PauseKind, type SessionState, type TopicType } from "./machine";
 import type { SessionDoc } from "./store";
 
 /** What the partner can see of the other's presence: no timestamps, no activity. */
@@ -20,8 +20,22 @@ export interface SessionView {
   startedByMe: boolean;
   /** The starter's note to the partner (DR7). Written to be read by both. */
   note: string | null;
-  me: { label: string; role: Role; joined: boolean };
-  partner: { label: string; role: Role; joined: boolean; presence: PartnerPresence };
+  /** 1–6 for the SessionBar / stepper; null outside the active steps. */
+  step: number | null;
+  /** While paused: who paused and why (no content), and when (for the timer). */
+  pause: { byMe: boolean; kind: PauseKind; at: string; resumeTo: SessionState | null } | null;
+  /** My own check-in rating is mine only; the partner only sees that I checked in. */
+  me: { label: string; role: Role; joined: boolean; checkIn: number | null; ready: boolean };
+  partner: {
+    label: string;
+    role: Role;
+    joined: boolean;
+    presence: PartnerPresence;
+    /** Absent > 45 s during the session: "Your partner seems to be offline. We'll wait." */
+    away: boolean;
+    checkedIn: boolean;
+    ready: boolean;
+  };
 }
 
 type Labels = Map<string, { label: string; role: Role }>;
@@ -57,7 +71,28 @@ export async function buildView(s: SessionDoc, viewerId: ObjectId): Promise<Sess
     cancelReason: s.cancelReason ?? null,
     startedByMe: s.startedBy.equals(viewerId),
     note: s.noteToPartner ?? null,
-    me: { label: me?.label ?? "", role: mine.role, joined: !!mine.joinedAt },
-    partner: { label: partner?.label ?? "", role: theirs.role, joined: !!theirs.joinedAt, presence },
+    step: stepOf(s.state),
+    pause:
+      s.state === "paused" && s.pause
+        ? { byMe: s.pause.by.equals(viewerId), kind: s.pause.kind, at: s.pause.at.toISOString(), resumeTo: s.prevState ?? null }
+        : null,
+    me: {
+      label: me?.label ?? "",
+      role: mine.role,
+      joined: !!mine.joinedAt,
+      checkIn: mine.checkIn?.rating ?? null,
+      ready: !!mine.readyAt,
+    },
+    partner: {
+      label: partner?.label ?? "",
+      role: theirs.role,
+      joined: !!theirs.joinedAt,
+      presence,
+      away:
+        (isActive(s.state) || s.state === "paused") &&
+        (!theirs.lastSeenAt || Date.now() - theirs.lastSeenAt.getTime() > AWAY_NOTICE_MS),
+      checkedIn: !!theirs.checkIn,
+      ready: !!theirs.readyAt,
+    },
   };
 }

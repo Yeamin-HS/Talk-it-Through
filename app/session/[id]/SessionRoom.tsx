@@ -1,32 +1,51 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ButtonLink } from "@/components/ui/Button";
-import { Card } from "@/components/ui/Card";
+import { Chip, type ChipTone } from "@/components/ui/Chip";
 import { Note } from "@/components/ui/Note";
+import { SessionShell } from "@/components/ui/SessionShell";
+import { WebHeader } from "@/components/ui/WebHeader";
+import { WhoIsHere } from "@/components/ui/WhoIsHere";
+import { CheckIn } from "@/components/session/CheckIn";
 import { InviteCard } from "@/components/session/InviteCard";
-import { PresencePair } from "@/components/session/PresencePair";
+import { PauseScreen } from "@/components/session/PauseScreen";
+import { HelpSheet, LeaveSheet } from "@/components/session/SessionSheets";
 import { usePoll } from "@/components/session/usePoll";
+import { isActive } from "@/lib/session/machine";
 import type { SessionView } from "@/lib/session/views";
 import WaitingRoom from "./WaitingRoom";
 
 const POLL_MS = 2_000; // §5.2
 const HEARTBEAT_MS = 10_000; // §7.2
 
-export default function SessionRoom({ initial }: { initial: SessionView }) {
+type Unchanged = { unchanged: true; version: number; presence: SessionView["partner"]["presence"]; away: boolean };
+
+export default function SessionRoom({
+  initial,
+  userChip,
+}: {
+  initial: SessionView;
+  userChip: { tone: ChipTone; label: string };
+}) {
   const router = useRouter();
   const [view, setView] = useState(initial);
   const [misses, setMisses] = useState(0);
+  const [sheet, setSheet] = useState<"help" | "leave" | null>(null);
   const live = view.state !== "cancelled" && view.state !== "closed";
 
+  // Poll with ?since=<version>: an unchanged session only refreshes presence.
   usePoll(async () => {
     try {
-      const res = await fetch(`/api/session/${view.id}/state`, { cache: "no-store" });
+      const res = await fetch(`/api/session/${view.id}/state?since=${view.version}`, { cache: "no-store" });
       if (res.status === 401) return router.replace("/login");
       if (res.status === 404) return router.replace("/home");
       if (res.ok) {
-        setView(await res.json());
+        const data: SessionView | Unchanged = await res.json();
+        setView((v) =>
+          "unchanged" in data ? { ...v, partner: { ...v.partner, presence: data.presence, away: data.away } } : data,
+        );
         setMisses(0);
         return;
       }
@@ -38,15 +57,95 @@ export default function SessionRoom({ initial }: { initial: SessionView }) {
     await fetch(`/api/session/${view.id}/heartbeat`, { method: "POST" }).catch(() => {});
   }, HEARTBEAT_MS, live);
 
+  /** Sends an action; the server answers with the new view (or 409 if not allowed now). */
+  const act = useCallback(
+    async (body: object) => {
+      const res = await fetch(`/api/session/${view.id}/action`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }).catch(() => null);
+      if (res?.ok) {
+        setView(await res.json());
+        return true;
+      }
+      if (res?.status === 409) {
+        // The state moved on (e.g. the partner acted first): catch up.
+        const fresh = await fetch(`/api/session/${view.id}/state`, { cache: "no-store" }).catch(() => null);
+        if (fresh?.ok) setView(await fresh.json());
+      }
+      return false;
+    },
+    [view.id],
+  );
+
+  async function leave() {
+    setSheet(null);
+    if (await act({ type: "leave" })) router.push("/home");
+  }
+
+  const slow = misses >= 3 && (
+    <Note tone="Info" role="status">The connection is slow. Trying again…</Note>
+  );
+  const sheets = (
+    <>
+      <HelpSheet
+        open={sheet === "help"}
+        onClose={() => setSheet(null)}
+        onPause={isActive(view.state) ? () => { setSheet(null); act({ type: "pause" }); } : undefined}
+      />
+      <LeaveSheet open={sheet === "leave"} onClose={() => setSheet(null)} onLeave={leave} partnerLabel={view.partner.label} />
+    </>
+  );
+
+  // Paused: the dark cool-down screen (screen 18), no header.
+  if (view.state === "paused") {
+    return (
+      <>
+        {slow && <div className="theme-dark px-4 pt-3">{slow}</div>}
+        <PauseScreen view={view} act={act} onLeave={leave} />
+        {sheets}
+      </>
+    );
+  }
+
+  // Active states: SessionShell (SessionBar on mobile; header + rails on web).
+  if (isActive(view.state) && view.step) {
+    const p = view.partner;
+    const here = p.presence === "here";
+    return (
+      <>
+        <SessionShell
+          step={view.step}
+          partner={{ label: p.label, online: here, status: here ? "online" : "offline" }}
+          onHelp={() => setSheet("help")}
+          onLeave={() => setSheet("leave")}
+          onPause={() => act({ type: "pause" })}
+          rightRail={<RightRail view={view} />}
+        >
+          {slow}
+          {p.away && (
+            <Note tone="Info" role="status">
+              {p.label} seems to be offline. We&apos;ll wait.
+            </Note>
+          )}
+          <ActiveBody view={view} act={act} />
+        </SessionShell>
+        {sheets}
+      </>
+    );
+  }
+
   return (
-    <main className="mx-auto flex w-full max-w-[480px] flex-1 flex-col lg:max-w-[520px] lg:py-10">
-      {misses >= 3 && (
-        <div className="px-4 pt-3 lg:px-0">
-          <Note tone="Info" role="status">The connection is slow. Trying again…</Note>
-        </div>
-      )}
-      <Body view={view} onChange={setView} />
-    </main>
+    <>
+      <WebHeader>
+        <Chip tone={userChip.tone}>{userChip.label}</Chip>
+      </WebHeader>
+      <main className="mx-auto flex w-full max-w-[480px] flex-1 flex-col lg:max-w-[520px] lg:py-10">
+        {slow && <div className="px-4 pt-3 lg:px-0">{slow}</div>}
+        <Body view={view} onChange={setView} />
+      </main>
+    </>
   );
 }
 
@@ -62,7 +161,48 @@ function Body({ view, onChange }: { view: SessionView; onChange: (v: SessionView
     return <WaitingRoom view={view} onChange={onChange} />;
   }
   if (view.state === "cancelled") return <Cancelled view={view} />;
-  return <Started view={view} />;
+  if (view.state === "safety_stop") {
+    // M8 adds the private help screen for the writer; the partner never sees a reason (§8.7).
+    return <Ended title="This session has been paused." body="You can go back to Home. Help is always available." />;
+  }
+  return <Ended title="This session has ended" body="You can start a new session from home any time." />;
+}
+
+/** Web right rail: WHO'S HERE + a context note (DESIGN.md §3). */
+function RightRail({ view }: { view: SessionView }) {
+  const p = view.partner;
+  const partnerChip: [string, ChipTone] =
+    p.presence !== "here"
+      ? ["Offline", "Neutral"]
+      : view.state === "check_in"
+        ? p.checkedIn
+          ? ["Checked in", "OK"]
+          : ["Checking in", "Neutral"]
+        : ["Here", "OK"];
+  return (
+    <>
+      <WhoIsHere
+        people={[
+          { role: view.me.role, label: view.me.label, you: true, chip: "Here", tone: "OK" },
+          { role: p.role, label: p.label, chip: partnerChip[0], tone: partnerChip[1] },
+        ]}
+      />
+      {view.state === "check_in" && (
+        <Note tone="Private">Your check-in answer is private. {p.label} only sees that you&apos;re done.</Note>
+      )}
+    </>
+  );
+}
+
+function ActiveBody({ view, act }: { view: SessionView; act: (body: object) => Promise<boolean> }) {
+  if (view.state === "check_in") return <CheckIn view={view} act={act} />;
+  // telling and later steps are built from M6 on.
+  return (
+    <>
+      <h1 className="text-title text-ink">You&apos;re both checked in</h1>
+      <Note tone="AI">The next step, telling your side privately, is coming soon.</Note>
+    </>
+  );
 }
 
 function Ended({ title, body }: { title: string; body: string }) {
@@ -92,17 +232,4 @@ function Cancelled({ view }: { view: SessionView }) {
   if (view.cancelReason === "cancel" && !view.startedByMe)
     return <Ended title={`${p} cancelled the invite`} body="That's okay. Either of you can start a new one any time." />;
   return <Ended title="This invite has ended" body="You can start a new session from home any time." />;
-}
-
-// check_in and later states are built in M4 onwards.
-function Started({ view }: { view: SessionView }) {
-  return (
-    <div className="flex flex-col items-center gap-5 px-4 py-10 text-center lg:px-0">
-      <PresencePair me={view.me} partner={view.partner} partnerJoined />
-      <h1 className="text-title text-ink">You&apos;re both here</h1>
-      <Card className="p-4 text-left">
-        <Note tone="AI">The session has started. The calm-first check-in comes next.</Note>
-      </Card>
-    </div>
-  );
 }

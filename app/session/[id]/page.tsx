@@ -1,7 +1,5 @@
 import { notFound } from "next/navigation";
 import { findSessionForUser, requirePageUser } from "@/lib/auth";
-import { Chip } from "@/components/ui/Chip";
-import { WebHeader } from "@/components/ui/WebHeader";
 import { refresh, type SessionDoc } from "@/lib/session/store";
 import { buildView } from "@/lib/session/views";
 import SessionRoom from "./SessionRoom";
@@ -18,12 +16,5 @@ export default async function SessionPage({ params }: { params: Promise<{ id: st
   const view = await buildView(await refresh(session), user._id);
   const name = user.displayLabel ? `${user.displayLabel} · ${user.username}` : user.username;
 
-  return (
-    <>
-      <WebHeader>
-        <Chip tone={user.role}>{name}</Chip>
-      </WebHeader>
-      <SessionRoom initial={view} />
-    </>
-  );
+  return <SessionRoom initial={view} userChip={{ tone: user.role, label: name }} />;
 }

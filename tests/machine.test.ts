@@ -1,0 +1,153 @@
+// State machine checks (spec §7.3, M4 "Done"): every allowed transition passes
+// when its gate is met and fails when it isn't; every other pair is rejected.
+// Pure unit test: no server or database.   npm run test:machine
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  ACTIVE_STATES,
+  AUTO_ADVANCE,
+  STATES,
+  TRANSITIONS,
+  WRAP_UP_TIMEOUT_MS,
+  canTransition,
+  checkTransition,
+  isActive,
+  isOpen,
+  stepOf,
+  type MachineParticipant,
+  type MachineSession,
+  type SessionState,
+} from "../lib/session/machine.ts";
+
+const NOW = Date.UTC(2026, 11, 14, 12, 0, 0);
+const at = (msAgo = 0) => new Date(NOW - msAgo);
+
+/** A participant who has done everything (every gate satisfied). */
+const done = (): MachineParticipant => ({
+  joinedAt: at(), lastSeenAt: at(1000), checkIn: { rating: 2, at: at() }, submittedAt: at(), clarifiedAt: at(),
+  ownConfirmedAt: at(), fairAt: at(), wantsOptions: true, wantsSuggestion: true, planAgreedAt: at(), readyAt: at(), doneAt: at(),
+});
+/** A participant who has only joined and is present. */
+const fresh = (): MachineParticipant => ({ joinedAt: at(), lastSeenAt: at(1000) });
+
+const session = (state: SessionState, p: MachineParticipant[], extra: Partial<MachineSession> = {}): MachineSession => ({
+  state, participants: p, ...extra,
+});
+
+const allowed = STATES.flatMap((from) => TRANSITIONS[from].map((to) => [from, to] as const));
+
+test("every state has an entry in the table, and terminal states have no way out", () => {
+  for (const s of STATES) assert.ok(Array.isArray(TRANSITIONS[s]), s);
+  assert.deepEqual(TRANSITIONS.closed, []);
+  assert.deepEqual(TRANSITIONS.cancelled, []);
+});
+
+test("every allowed transition passes when its gate is met", () => {
+  for (const [from, to] of allowed) {
+    const p = [done(), done()];
+    if (from === "shared_review" && to === "reviewing_own") delete p[1].ownConfirmedAt; // "Something's missing"
+    const s = session(from, p, from === "paused" ? { prevState: to } : {});
+    assert.deepEqual(checkTransition(s, to, NOW), { ok: true }, `${from} → ${to}`);
+  }
+});
+
+test("gated transitions fail while the gate isn't met", () => {
+  const ungated = new Set([
+    // Pause, Leave and safety stop are always allowed in an active state (T3, §8.7);
+    // waiting → cancelled is checked by role in the store; the rest are end states.
+    ...ACTIVE_STATES.flatMap((s) => [`${s}>paused`, `${s}>safety_stop`]),
+    "waiting>cancelled", "safety_stop>closed", "paused>closed",
+    // Once both found it fair, moving on to options/plan/wrap-up needs no new gate.
+    "options_shown>planning", "options_shown>wrap_up", "recommendation_shown>planning", "recommendation_shown>wrap_up",
+  ]);
+  for (const [from, to] of allowed) {
+    const key = `${from}>${to}`;
+    if (ungated.has(key)) {
+      assert.ok(checkTransition(session(from, [fresh(), fresh()]), to, NOW).ok, `${key} needs no gate`);
+      continue;
+    }
+    // Nothing done yet (not even joined); for "Something's missing", everyone still confirmed.
+    const p = from === "shared_review" && to === "reviewing_own" ? [done(), done()] : [{}, {}];
+    const s = session(from, p, from === "paused" ? { prevState: to } : {});
+    const r = checkTransition(s, to, NOW);
+    assert.equal(r.ok, false, `${key} should be gated`);
+    assert.ok(!r.ok && r.reason !== "illegal_transition", `${key} reason`);
+  }
+});
+
+test("a gate needs BOTH partners: one done is not enough", () => {
+  const half = (from: SessionState, to: SessionState) => checkTransition(session(from, [done(), fresh()], { prevState: to }), to, NOW).ok;
+  for (const [from, to] of [
+    ["check_in", "telling"], ["telling", "clarifying"], ["clarifying", "reviewing_own"],
+    ["reviewing_own", "shared_review"], ["shared_review", "options_shown"], ["options_shown", "recommendation_shown"],
+    ["planning", "wrap_up"], ["wrap_up", "closed"], ["paused", "telling"],
+  ] as const) assert.equal(half(from, to), false, `${from} → ${to}`);
+});
+
+test("every other pair is rejected as illegal", () => {
+  let checked = 0;
+  for (const from of STATES) {
+    for (const to of STATES) {
+      if (TRANSITIONS[from].includes(to)) continue;
+      checked++;
+      assert.equal(canTransition(from, to), false, `${from} → ${to}`);
+      const s = session(from, [done(), done()], { prevState: to });
+      assert.deepEqual(checkTransition(s, to, NOW), { ok: false, reason: "illegal_transition" }, `${from} → ${to}`);
+    }
+  }
+  assert.equal(checked, STATES.length ** 2 - allowed.length, "every pair outside the table was checked");
+});
+
+test("examples of illegal jumps from the spec's flow", () => {
+  for (const [from, to] of [
+    ["waiting", "telling"], ["check_in", "shared_review"], ["telling", "options_shown"],
+    ["reviewing_own", "options_shown"], ["closed", "waiting"], ["cancelled", "check_in"], ["safety_stop", "check_in"],
+  ] as const) assert.equal(canTransition(from, to), false, `${from} → ${to}`);
+});
+
+test("waiting → check_in needs both joined AND present (heartbeat < 20 s)", () => {
+  assert.ok(checkTransition(session("waiting", [fresh(), fresh()]), "check_in", NOW).ok);
+  const away = { joinedAt: at(), lastSeenAt: at(25_000) };
+  assert.equal(checkTransition(session("waiting", [fresh(), away]), "check_in", NOW).ok, false);
+  assert.equal(checkTransition(session("waiting", [fresh(), { lastSeenAt: at() }]), "check_in", NOW).ok, false);
+});
+
+test("paused resumes only to the previous state, with both ready and present", () => {
+  const ready = [done(), done()];
+  assert.ok(checkTransition(session("paused", ready, { prevState: "telling" }), "telling", NOW).ok);
+  assert.equal(checkTransition(session("paused", ready, { prevState: "telling" }), "planning", NOW).ok, false);
+  const notReady = [done(), { ...done(), readyAt: undefined }];
+  assert.equal(checkTransition(session("paused", notReady, { prevState: "telling" }), "telling", NOW).ok, false);
+  const readyButGone = [done(), { ...done(), lastSeenAt: at(30_000) }];
+  assert.equal(checkTransition(session("paused", readyButGone, { prevState: "telling" }), "telling", NOW).ok, false);
+});
+
+test("either partner can pause or leave from every active state (T3)", () => {
+  for (const s of ACTIVE_STATES) {
+    assert.ok(checkTransition(session(s, [fresh(), fresh()]), "paused", NOW).ok, s);
+    assert.ok(checkTransition(session(s, [fresh(), fresh()]), "safety_stop", NOW).ok, s);
+  }
+  for (const s of ["waiting", "closed", "cancelled", "paused", "safety_stop"] as const) {
+    assert.equal(canTransition(s, "paused"), false, s);
+  }
+});
+
+test("planning → wrap_up: both agree, or the couple skips the plan", () => {
+  assert.ok(checkTransition(session("planning", [fresh(), fresh()], { planSkipped: true }), "wrap_up", NOW).ok);
+});
+
+test("wrap_up → closed: both finished, or after the 10-minute timeout", () => {
+  assert.ok(checkTransition(session("wrap_up", [fresh(), fresh()], { wrapUpAt: at(WRAP_UP_TIMEOUT_MS) }), "closed", NOW).ok);
+  assert.equal(checkTransition(session("wrap_up", [fresh(), fresh()], { wrapUpAt: at(60_000) }), "closed", NOW).ok, false);
+});
+
+test("auto-advance rules are legal transitions", () => {
+  for (const [from, to] of AUTO_ADVANCE) assert.ok(canTransition(from, to), `${from} → ${to}`);
+});
+
+test("helpers: open/active states and the six steps", () => {
+  assert.deepEqual(STATES.filter((s) => !isOpen(s)), ["closed", "cancelled"]);
+  assert.deepEqual(STATES.filter(isActive), [...ACTIVE_STATES]);
+  assert.deepEqual(ACTIVE_STATES.map(stepOf), [1, 2, 3, 4, 5, 6, 6, 6, 6]);
+  assert.equal(stepOf("paused"), null);
+});

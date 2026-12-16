@@ -1,7 +1,11 @@
-// Session states (spec §7.3). M3 implements the waiting room:
-//   waiting → check_in   (both joined and present)
-//   waiting → cancelled  (Not now / Cancel / 30-min timeout)
-// M4 completes the transition table and guards for the active states.
+// Session state machine (spec §7.3). Pure: no database, no "@/" imports, so
+// tests/machine.test.ts can load it with plain Node.
+//
+//   waiting → check_in → telling → clarifying → reviewing_own → shared_review
+//           → [options_shown → recommendation_shown] → planning → wrap_up → closed
+//   waiting → cancelled            (Not now / Cancel / 30-min timeout)
+//   any active → paused → back to the previous state (both present + both "I'm ready")
+//   any active → safety_stop       (§8.7)
 
 export const STATES = [
   "waiting", "check_in", "telling", "clarifying", "reviewing_own", "shared_review",
@@ -10,18 +14,148 @@ export const STATES = [
 ] as const;
 export type SessionState = (typeof STATES)[number];
 
-/** States in which the session is still "open" (only one per couple, §7.1). */
+/** The working states of a live session (Pause and Leave are allowed in all of them). */
+export const ACTIVE_STATES = [
+  "check_in", "telling", "clarifying", "reviewing_own", "shared_review",
+  "options_shown", "recommendation_shown", "planning", "wrap_up",
+] as const satisfies readonly SessionState[];
+export type ActiveState = (typeof ACTIVE_STATES)[number];
+
+export function isActive(state: SessionState): state is ActiveState {
+  return (ACTIVE_STATES as readonly string[]).includes(state);
+}
+
+/** "Open" = not closed or cancelled. Only one open session per couple (§7.1). */
 export function isOpen(state: SessionState): boolean {
   return state !== "closed" && state !== "cancelled";
 }
 
-const TRANSITIONS: Partial<Record<SessionState, readonly SessionState[]>> = {
+const PAUSE_OR_STOP = ["paused", "safety_stop"] as const;
+
+export const TRANSITIONS: Record<SessionState, readonly SessionState[]> = {
   waiting: ["check_in", "cancelled"],
+  check_in: ["telling", ...PAUSE_OR_STOP],
+  // telling → reviewing_own when clarify returns "no questions needed" (§9.2)
+  telling: ["clarifying", "reviewing_own", ...PAUSE_OR_STOP],
+  clarifying: ["reviewing_own", ...PAUSE_OR_STOP],
+  reviewing_own: ["shared_review", ...PAUSE_OR_STOP],
+  // → reviewing_own: "Something's missing" (that partner only); → wrap_up: "We'll take it from here"
+  shared_review: ["reviewing_own", "options_shown", "planning", "wrap_up", ...PAUSE_OR_STOP],
+  options_shown: ["recommendation_shown", "planning", "wrap_up", ...PAUSE_OR_STOP],
+  recommendation_shown: ["planning", "wrap_up", ...PAUSE_OR_STOP],
+  planning: ["wrap_up", ...PAUSE_OR_STOP],
+  wrap_up: ["closed", ...PAUSE_OR_STOP],
+  // Resume goes back to prevState only (guard). → closed is for the end-of-session rules (M9).
+  paused: [...ACTIVE_STATES, "closed"],
+  safety_stop: ["closed"],
+  closed: [],
+  cancelled: [],
 };
 
 export function canTransition(from: SessionState, to: SessionState): boolean {
-  return TRANSITIONS[from]?.includes(to) ?? false;
+  return TRANSITIONS[from].includes(to);
 }
+
+// ---------- Timing (spec §3, §7.1, §7.2, §7.3) ----------
+
+export const PRESENT_MS = 20_000; // "present" = heartbeat in the last 20 s
+export const AWAY_NOTICE_MS = 45_000; // "Your partner seems to be offline. We'll wait."
+export const AUTO_PAUSE_MS = 2 * 60_000; // absent 2 min mid-session → paused
+export const WAIT_TIMEOUT_MS = 30 * 60_000; // waiting room auto-cancel
+export const WRAP_UP_TIMEOUT_MS = 10 * 60_000; // wrap_up → closed
+export const COOLDOWN_MS = 2 * 60_000; // the breathing pause timer
+
+export function isPresent(lastSeenAt: Date | undefined, now = Date.now()): boolean {
+  return !!lastSeenAt && now - lastSeenAt.getTime() < PRESENT_MS;
+}
+
+// ---------- Guards ----------
+
+/** The fields the guards read (a subset of the stored session, spec §7.4). */
+export interface MachineParticipant {
+  joinedAt?: Date;
+  lastSeenAt?: Date;
+  checkIn?: { rating: number; at: Date };
+  submittedAt?: Date;
+  clarifiedAt?: Date;
+  ownConfirmedAt?: Date;
+  fairAt?: Date;
+  wantsOptions?: boolean;
+  wantsSuggestion?: boolean;
+  planAgreedAt?: Date;
+  readyAt?: Date;
+  doneAt?: Date; // finished wrap-up
+}
+
+export interface MachineSession {
+  state: SessionState;
+  prevState?: SessionState;
+  planSkipped?: boolean;
+  wrapUpAt?: Date;
+  participants: MachineParticipant[];
+}
+
+type Guard = (s: MachineSession, now: number) => string | null; // null = allowed
+
+const both = (s: MachineSession, ok: (p: MachineParticipant) => boolean) =>
+  s.participants.length === 2 && s.participants.every(ok);
+
+const GUARDS: Partial<Record<`${SessionState}>${SessionState}`, Guard>> = {
+  "waiting>check_in": (s, now) =>
+    both(s, (p) => !!p.joinedAt && isPresent(p.lastSeenAt, now)) ? null : "both_must_be_here",
+  "check_in>telling": (s) => (both(s, (p) => !!p.checkIn) ? null : "both_must_check_in"),
+  "telling>clarifying": (s) => (both(s, (p) => !!p.submittedAt) ? null : "both_must_submit"),
+  "telling>reviewing_own": (s) => (both(s, (p) => !!p.submittedAt) ? null : "both_must_submit"),
+  "clarifying>reviewing_own": (s) => (both(s, (p) => !!p.clarifiedAt) ? null : "both_must_answer_or_skip"),
+  "reviewing_own>shared_review": (s) => (both(s, (p) => !!p.ownConfirmedAt) ? null : "both_must_confirm"),
+  "shared_review>reviewing_own": (s) =>
+    s.participants.some((p) => !p.ownConfirmedAt) ? null : "nobody_reopened_their_summary",
+  "shared_review>options_shown": (s) =>
+    both(s, (p) => !!p.fairAt && !!p.wantsOptions) ? null : "both_must_ask_for_options",
+  "shared_review>planning": (s) => (both(s, (p) => !!p.fairAt) ? null : "both_must_find_it_fair"),
+  "shared_review>wrap_up": (s) => (both(s, (p) => !!p.fairAt) ? null : "both_must_find_it_fair"),
+  "options_shown>recommendation_shown": (s) =>
+    both(s, (p) => !!p.wantsSuggestion) ? null : "both_must_ask_for_a_suggestion",
+  "planning>wrap_up": (s) => (s.planSkipped || both(s, (p) => !!p.planAgreedAt) ? null : "both_must_agree_or_skip"),
+  "wrap_up>closed": (s, now) =>
+    both(s, (p) => !!p.doneAt) || (s.wrapUpAt && now - s.wrapUpAt.getTime() >= WRAP_UP_TIMEOUT_MS)
+      ? null
+      : "both_must_finish",
+};
+
+/** paused → the state it came from, when both are present and both tapped "I'm ready". */
+const resumeGuard = (to: SessionState): Guard => (s, now) => {
+  if (to !== s.prevState) return "can_only_resume_previous_state";
+  return both(s, (p) => !!p.readyAt && isPresent(p.lastSeenAt, now)) ? null : "both_must_be_ready";
+};
+
+export type Check = { ok: true } | { ok: false; reason: string };
+
+/** Is s.state → to allowed right now? Checks the table first, then the guard. */
+export function checkTransition(s: MachineSession, to: SessionState, now = Date.now()): Check {
+  if (!canTransition(s.state, to)) return { ok: false, reason: "illegal_transition" };
+  const guard = s.state === "paused" && to !== "closed" ? resumeGuard(to) : GUARDS[`${s.state}>${to}`];
+  const reason = guard ? guard(s, now) : null;
+  return reason ? { ok: false, reason } : { ok: true };
+}
+
+/** Transitions the server takes by itself as soon as their guard passes. */
+export const AUTO_ADVANCE: readonly [SessionState, SessionState][] = [
+  ["check_in", "telling"],
+];
+
+// ---------- Session step (SessionBar / web stepper, DESIGN.md §2) ----------
+
+const STEP: Partial<Record<SessionState, number>> = {
+  check_in: 1, telling: 2, clarifying: 3, reviewing_own: 4, shared_review: 5,
+  options_shown: 6, recommendation_shown: 6, planning: 6, wrap_up: 6,
+};
+
+export function stepOf(state: SessionState): number | null {
+  return STEP[state] ?? null;
+}
+
+// ---------- Other session vocabulary ----------
 
 export const TOPICS = ["disagreement", "decision", "plan", "checkin"] as const;
 export type TopicType = (typeof TOPICS)[number];
@@ -29,5 +163,9 @@ export type TopicType = (typeof TOPICS)[number];
 export const CANCEL_REASONS = ["cancel", "not_now", "timeout"] as const;
 export type CancelReason = (typeof CANCEL_REASONS)[number];
 
-export const WAIT_TIMEOUT_MS = 30 * 60_000; // §7.1
+/** Why a session is paused: Pause button, check-in cool-down, Leave, or a partner offline for 2 min. */
+export const PAUSE_KINDS = ["pause", "cooldown", "leave", "offline"] as const;
+export type PauseKind = (typeof PAUSE_KINDS)[number];
+
 export const NOTE_MAX = 280;
+export const HIGH_TENSION = 4; // check-in 4 (Tense) or 5 (Very tense) → offer a cool-down
