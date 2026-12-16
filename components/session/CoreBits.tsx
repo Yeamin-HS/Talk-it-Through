@@ -1,0 +1,102 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { Avatar } from "@/components/ui/Avatar";
+import { Button } from "@/components/ui/Button";
+import { Chip, type ChipTone } from "@/components/ui/Chip";
+import { MaskIcon } from "@/components/ui/Icon";
+import { Note } from "@/components/ui/Note";
+import { AI_RETRY_MS } from "@/lib/session/machine";
+import type { SessionView } from "@/lib/session/views";
+
+export type Act = (body: object) => Promise<boolean>;
+
+/** The AI is working on something: always says what, never just a spinner (spec §10). */
+export function Working({ title, body }: { title: string; body?: string }) {
+  return (
+    <div role="status" className="flex items-start gap-3 rounded-2xl bg-ai-soft p-4">
+      <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-surface text-ai-ink">
+        <MaskIcon name="sparkle-24-ink" size={20} className="animate-pulse" />
+      </span>
+      <div className="flex min-w-0 flex-1 flex-col text-ai-ink">
+        <p className="text-body font-medium">{title}</p>
+        {body && <p className="text-small">{body}</p>}
+      </div>
+    </div>
+  );
+}
+
+/** Both partners with a status chip each (screen 12 status card). Status only, never content. */
+export function StatusCard({
+  view,
+  mine,
+  theirs,
+}: {
+  view: SessionView;
+  mine: [string, ChipTone];
+  theirs: [string, ChipTone];
+}) {
+  const rows = [
+    { role: view.me.role, label: `${view.me.label} (you)`, avatar: view.me.label, chip: mine },
+    { role: view.partner.role, label: view.partner.label, avatar: view.partner.label, chip: theirs },
+  ];
+  return (
+    <div className="flex w-full flex-col gap-3 rounded-2xl border border-border bg-surface p-4 text-left" aria-live="polite">
+      {rows.map((r) => (
+        <div key={r.role} className="flex items-center gap-3">
+          <Avatar who={r.role} label={r.avatar} />
+          <span className="min-w-0 flex-1 truncate text-body text-ink">{r.label}</span>
+          <Chip tone={r.chip[1]}>{r.chip[0]}</Chip>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function Caption({ children }: { children: React.ReactNode }) {
+  return <p className="text-center text-small text-ink-3">{children}</p>;
+}
+
+/** Screen 20 "Assistant break" (spec §9.3): both partners see it; the session keeps its state. */
+export function AssistantBreak({ view, act }: { view: SessionView; act: Act }) {
+  // The clock starts after mount, so the server and client render the same thing.
+  const [now, setNow] = useState<number | null>(null);
+  useEffect(() => {
+    setNow(Date.now());
+    const t = setInterval(() => setNow(Date.now()), 500);
+    return () => clearInterval(t);
+  }, []);
+  const next = view.assistant.nextAt ? new Date(view.assistant.nextAt).getTime() : 0;
+  const left = now === null ? AI_RETRY_MS : Math.max(0, next - now);
+  const done = Math.min(1, 1 - left / AI_RETRY_MS);
+  const ss = Math.ceil(left / 1000);
+  const timer = `${Math.floor(ss / 60)}:${String(ss % 60).padStart(2, "0")}`;
+
+  return (
+    <div className="flex flex-col items-center gap-5 text-center">
+      <span className="mt-4 flex size-16 items-center justify-center rounded-full bg-ai-soft text-ai-ink" aria-hidden>
+        <MaskIcon name="clock-24-ink" size={30} />
+      </span>
+      <div className="flex flex-col gap-2">
+        <h1 className="text-title text-ink">The assistant needs a short break</h1>
+        <p lang="bn" className="text-bangla-lg text-ai-ink">সহকারী একটু বিরতি নিচ্ছে।</p>
+        <p className="text-body text-ink-2">Your words are saved. We&apos;ll try again by ourselves, and nothing has been lost.</p>
+      </div>
+      <div className="flex w-full flex-col gap-3 rounded-2xl border border-border bg-surface p-4 text-left">
+        <div className="h-2 w-full overflow-hidden rounded-full bg-surface-2" aria-hidden>
+          <div className="h-full rounded-full bg-ai transition-[width] duration-500" style={{ width: `${done * 100}%` }} />
+        </div>
+        <p className="text-small text-ink-2" role="status">
+          {now === null ? "Trying again soon" : left > 0 ? `Trying again in ${timer}` : "Trying again now…"} · attempt{" "}
+          {view.assistant.attempt + 1}
+        </p>
+      </div>
+      <div className="w-full text-left">
+        <Note tone="Info">You both see this message. Your session stays where it was.</Note>
+      </div>
+      <Button variant="secondary" onClick={() => act({ type: "pause" })}>
+        Pause and come back later
+      </Button>
+    </div>
+  );
+}

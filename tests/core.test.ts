@@ -1,0 +1,206 @@
+// Core loop (spec §7.3, M6) and the assistant break (§9.3, M5), against a live
+// server with LLM_MOCK=true:   npm run dev   then   npm run test:core
+// Uses temporary couple C992, removed afterwards.
+import { after, before, beforeEach, test } from "node:test";
+import assert from "node:assert/strict";
+import { ObjectId, type Db, type MongoClient } from "mongodb";
+import { Device, connect, createCouples, removeCouples, waitFor } from "./helpers.ts";
+
+const CODES = ["C992"];
+let client: MongoClient;
+let db: Db;
+let A: Device, B: Device;
+let id = "";
+
+before(async () => {
+  ({ client, db } = await connect());
+  await createCouples(db, CODES);
+  A = await new Device().login("c992-a");
+  B = await new Device().login("c992-b");
+});
+after(async () => {
+  await db.collection("devFlags").deleteOne({ _id: "llm_fail" as never });
+  await removeCouples(db, CODES);
+  await client.close();
+});
+
+const view = async (d: Device) => (await d.req(`/api/session/${id}/state`)).json();
+const act = (d: Device, body: object) => d.post(`/api/session/${id}/action`, body);
+const actJson = async (d: Device, body: object) => (await act(d, body)).json();
+const until = (d: Device, ok: (v: any) => boolean, what: string) => waitFor(() => view(d), ok, what);
+const sessions = () => db.collection("sessions");
+const llmCalls = () => db.collection("events").find({ sessionId: new ObjectId(id), event: "llm_call" }).toArray();
+
+/** Fresh session, both checked in → telling. */
+beforeEach(async () => {
+  await db.collection("devFlags").deleteOne({ _id: "llm_fail" as never });
+  const couple = await db.collection("couples").findOne({ code: "C992" });
+  await sessions().deleteMany({ coupleId: couple!._id });
+  id = (await (await A.post("/api/session/start", { topicType: "disagreement" })).json()).id;
+  await A.post(`/api/session/${id}/heartbeat`);
+  await B.post(`/api/session/${id}/join`);
+  await act(A, { type: "check_in", rating: 2 });
+  assert.equal((await actJson(B, { type: "check_in", rating: 2 })).state, "telling");
+});
+
+test("the whole core loop, with every gate (mock mode: zero Gemini calls)", async () => {
+  const usageBefore = await db.collection("llmUsage").find().toArray();
+
+  // DR1: one side in → no AI output, and the partner sees only "submitted".
+  let a = await actJson(A, { type: "submit_side", text: "Ami chai amra eksathe Eid plan kori." });
+  assert.deepEqual([a.state, a.me.submitted, a.assistant.status], ["telling", true, "idle"]);
+  let b = await view(B);
+  assert.deepEqual([b.partner.submitted, b.me.questions], [true, null]);
+  assert.equal((await act(A, { type: "submit_side", text: "again" })).status, 409, "once only");
+  await new Promise((r) => setTimeout(r, 1200));
+  assert.equal((await llmCalls()).length, 0, "no AI call until both have shared");
+
+  // Both in → clarify for each → clarifying (1 question each from the mock).
+  await act(B, { type: "submit_side", text: "আমার মা এবার একা থাকবে।" });
+  a = await until(A, (v) => v.state === "clarifying", "clarifying");
+  assert.equal(a.me.questions.length, 1);
+  assert.ok(a.me.questions[0].replies.length > 0, "quick replies");
+
+  // Answer / skip, in order; B's skip completes the gate.
+  assert.equal((await act(A, { type: "answer", index: 1, text: "x" })).status, 409, "questions in order");
+  a = await actJson(A, { type: "answer", index: 0, text: "The last minute. Ami age theke jante chai." });
+  assert.deepEqual([a.me.clarified, a.state], [true, "clarifying"]);
+  b = await actJson(B, { type: "answer", index: 0, text: null }); // skip
+  assert.equal(b.state, "reviewing_own");
+
+  // Own summaries, each private.
+  a = await until(A, (v) => v.me.summary, "A's summary");
+  b = await until(B, (v) => v.me.summary, "B's summary");
+  assert.ok(a.me.summary.feelings.length && a.me.summary.needs.length);
+  assert.equal(a.shared, null);
+
+  // Explain to the AI → rewrite → edited (marker only).
+  a = await actJson(A, { type: "explain", text: "You made it sound like I dislike her family.", reasons: ["too_strong"] });
+  assert.equal(a.me.rewriting, true);
+  assert.equal((await act(A, { type: "accept" })).status, 409, "can't confirm while rewriting");
+  a = await until(A, (v) => !v.me.rewriting && v.me.summary?.edited, "rewritten summary");
+
+  // Edit myself.
+  b = await actJson(B, { type: "edit", text: "I'm worried my mother will be alone this Eid, and I want that understood." });
+  assert.equal(b.me.summary.edited, true);
+
+  // DR2: confirm gate. A confirms, then changes their mind, then confirms again.
+  a = await actJson(A, { type: "accept" });
+  assert.deepEqual([a.me.confirmed, a.state], [true, "reviewing_own"]);
+  assert.equal((await view(B)).partner.confirmed, true);
+  a = await actJson(A, { type: "reopen" });
+  assert.equal(a.me.confirmed, false);
+  await act(A, { type: "accept" });
+  assert.equal((await act(A, { type: "edit", text: "too late" })).status, 409, "no edits after confirming");
+
+  // Both confirmed → shared view → shared_review.
+  await act(B, { type: "accept" });
+  a = await until(A, (v) => v.state === "shared_review" && v.shared, "shared view");
+  b = await view(B);
+  assert.equal(b.shared.B.text, "I'm worried my mother will be alone this Eid, and I want that understood.");
+  assert.deepEqual([a.shared.A.edited, a.shared.B.edited], [true, true], "edited markers");
+  assert.ok(a.shared.agree.length && a.shared.differ.length);
+
+  // "Something's missing" sends only B back; the shared view is removed and rebuilt.
+  b = await actJson(B, { type: "missing" });
+  assert.deepEqual([b.state, b.me.confirmed, b.shared], ["reviewing_own", false, null]);
+  a = await view(A);
+  assert.deepEqual([a.state, a.me.confirmed, a.shared], ["reviewing_own", true, null]);
+  assert.equal(await db.collection("sharedViews").countDocuments({ sessionId: new ObjectId(id) }), 0);
+  await act(B, { type: "accept" });
+  await until(A, (v) => v.state === "shared_review" && v.shared, "shared view again");
+
+  // This is fair ×2.
+  await act(A, { type: "fair" });
+  b = await actJson(B, { type: "fair" });
+  assert.deepEqual([b.me.fair, b.partner.fair, b.state], [true, true, "shared_review"]);
+  assert.equal((await act(A, { type: "missing" })).status, 409, "after both found it fair");
+
+  // Mock mode: no quota used, every call logged as mock, within the per-session budget.
+  assert.deepEqual(await db.collection("llmUsage").find().toArray(), usageBefore, "llmUsage untouched");
+  const calls = await llmCalls();
+  assert.ok(calls.every((c) => c.meta.mock === true && c.meta.ok === true));
+  const steps = calls.map((c) => c.meta.step).sort().join(",");
+  assert.equal(steps, "clarify,clarify,rewrite_own,shared_view,shared_view,summarize_own,summarize_own", "one call per job");
+  assert.ok(calls.length <= 11);
+});
+
+/** Both share, answer and get their summaries → reviewing_own. */
+async function toReview() {
+  await act(A, { type: "submit_side", text: "a" });
+  await act(B, { type: "submit_side", text: "b" });
+  await until(A, (v) => v.state === "clarifying", "clarifying");
+  await act(A, { type: "answer", index: 0, text: null });
+  await act(B, { type: "answer", index: 0, text: null });
+  await until(A, (v) => v.me.summary, "summary");
+}
+
+test("§8.2: a rewrite that repeats the private correction word for word is regenerated", async () => {
+  await toReview();
+  // The mock rewrite says "It's not that I don't like your family; …": 8 words in a row in common.
+  await act(A, { type: "explain", text: "It's not that I don't like your family at all.", reasons: [] });
+  await until(A, (v) => !v.me.rewriting, "rewrite");
+  const steps = (await llmCalls()).map((c) => c.meta.step).filter((s) => s === "rewrite_own");
+  assert.equal(steps.length, 2, "one regeneration");
+});
+
+test("input is validated", async () => {
+  assert.equal((await act(A, { type: "submit_side", text: "   " })).status, 400);
+  assert.equal((await act(A, { type: "submit_side", text: "x".repeat(4001) })).status, 400);
+  assert.equal((await act(A, { type: "explain", text: "x", reasons: ["rude"] })).status, 400);
+  assert.equal((await act(A, { type: "fair" })).status, 409, "fair outside shared_review");
+});
+
+test("put_into_words rewrites only my own draft and stores nothing", async () => {
+  const res = await act(A, { type: "put_into_words", text: "ami chai amra eksathe thik kori" });
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { rewritten: "Ami chai amra eksathe thik kori." });
+  assert.equal(await db.collection("privateEntries").countDocuments({ sessionId: new ObjectId(id) }), 0);
+  await act(A, { type: "submit_side", text: "done" });
+  assert.equal((await act(A, { type: "put_into_words", text: "x" })).status, 409, "only before sharing");
+});
+
+test("§9.3: a 429 shows both partners the break, keeps the input, and recovers", async () => {
+  // Every mock call fails like Gemini's 429: 2 models × (1 try + 3 retries).
+  await db.collection("devFlags").replaceOne(
+    { _id: "llm_fail" as never },
+    { remaining: 8, status: 429, retryDelay: "0.01s" },
+    { upsert: true },
+  );
+  await act(A, { type: "submit_side", text: "My side, saved before any AI call." });
+  await act(B, { type: "submit_side", text: "Amar side." });
+
+  const a = await until(A, (v) => v.assistant.status === "break", "break for A");
+  const b = await view(B);
+  assert.deepEqual([a.state, b.state, b.assistant.status], ["telling", "telling", "break"], "same state, both see it");
+  assert.ok(new Date(a.assistant.nextAt).getTime() - Date.now() > 50_000, "next try in about 60 s");
+  assert.equal(await db.collection("privateEntries").countDocuments({ sessionId: new ObjectId(id), kind: "side" }), 2, "input kept");
+  assert.ok(await db.collection("events").findOne({ sessionId: new ObjectId(id), event: "llm_429" }));
+  assert.ok(await db.collection("events").findOne({ sessionId: new ObjectId(id), event: "llm_fallback" }));
+
+  // The quota is back; skip the 60 s wait.
+  await sessions().updateOne({ _id: new ObjectId(id) }, { $set: { "ai.brk.nextAt": new Date() } });
+  const back = await until(A, (v) => v.state === "clarifying", "recovered");
+  assert.equal(back.assistant.status, "idle");
+});
+
+test("§9.3.4: still unreachable after 10 minutes → paused, and resumes where it was", async () => {
+  await db.collection("devFlags").replaceOne({ _id: "llm_fail" as never }, { remaining: 8, retryDelay: "0.01s" }, { upsert: true });
+  await act(A, { type: "submit_side", text: "a" });
+  await act(B, { type: "submit_side", text: "b" });
+  await until(A, (v) => v.assistant.status === "break", "break");
+
+  await db.collection("devFlags").updateOne({ _id: "llm_fail" as never }, { $set: { remaining: 8 } });
+  await sessions().updateOne(
+    { _id: new ObjectId(id) },
+    { $set: { "ai.brk.since": new Date(Date.now() - 11 * 60_000), "ai.brk.nextAt": new Date() } },
+  );
+  const p = await until(A, (v) => v.state === "paused", "paused");
+  assert.deepEqual([p.pause.kind, p.pause.resumeTo], ["assistant", "telling"]);
+  assert.ok(await db.collection("events").findOne({ sessionId: new ObjectId(id), event: "llm_unavailable" }));
+
+  await db.collection("devFlags").deleteOne({ _id: "llm_fail" as never });
+  await act(A, { type: "ready" });
+  await act(B, { type: "ready" });
+  await until(B, (v) => v.state === "clarifying", "resumed and recovered");
+});

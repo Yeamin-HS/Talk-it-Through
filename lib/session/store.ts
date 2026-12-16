@@ -6,6 +6,7 @@
 import { MongoServerError, ObjectId } from "mongodb";
 import { getCollection } from "@/lib/db";
 import type { Role, UserDoc } from "@/lib/auth";
+import { addEntry, deleteSharedView, editSummaryText, setSummaryConfirmed } from "./content";
 import {
   AUTO_ADVANCE,
   AUTO_PAUSE_MS,
@@ -25,6 +26,18 @@ export interface Participant extends MachineParticipant {
   userId: ObjectId;
   role: Role;
   lastSeenAt?: Date; // in-session heartbeat
+  // AI progress for this partner (no content; the content is in privateEntries / privateSummaries)
+  questionCount?: number; // clarify result; 0 = no questions needed
+  answeredCount?: number; // questions answered or skipped
+  summaryAt?: Date; // own summary ready to review
+  rewriting?: boolean; // an "Explain to the AI" rewrite is pending
+}
+
+/** Shared "assistant needs a short break" state (spec §9.3). */
+export interface AiBreak {
+  since: Date;
+  attempt: number;
+  nextAt: Date;
 }
 
 export interface PauseInfo {
@@ -48,6 +61,8 @@ export interface SessionDoc {
   pause?: PauseInfo; // set while state = paused
   planSkipped?: boolean;
   wrapUpAt?: Date;
+  sharedAt?: Date; // the shared view exists (both confirmed, shared_view done)
+  ai?: { lockUntil?: Date; brk?: AiBreak }; // the AI worker's lock and break (lib/session/ai.ts)
   createdAt: Date;
   startedAt?: Date;
   closedAt?: Date;
@@ -69,7 +84,7 @@ async function move(s: SessionDoc, to: SessionState, set: Record<string, unknown
 }
 
 /** active → paused. Remembers where to come back to and clears "I'm ready". */
-async function pauseSession(s: SessionDoc, by: ObjectId, kind: PauseKind) {
+export async function pauseSession(s: SessionDoc, by: ObjectId, kind: PauseKind) {
   if (!checkTransition(s, "paused").ok) return null;
   const clearReady = Object.fromEntries(s.participants.map((_, i) => [`participants.${i}.readyAt`, ""] as const));
   return move(s, "paused", { prevState: s.state, pause: { by, kind, at: new Date() } }, clearReady);
@@ -106,6 +121,16 @@ async function step(s: SessionDoc, now: number): Promise<SessionDoc | null> {
     // §7.2: a partner absent for 2 minutes mid-session → paused.
     const gone = s.participants.find((p) => !p.lastSeenAt || now - p.lastSeenAt.getTime() >= AUTO_PAUSE_MS);
     if (gone) return (await pauseSession(s, gone.userId, "offline")) ?? reread();
+
+    // Steps that wait for the AI: move once its output is stored (lib/session/ai.ts).
+    if (s.state === "telling" && s.participants.every((p) => p.questionCount !== undefined)) {
+      // clarify asked nobody anything → straight to the summaries (§9.2)
+      const to = s.participants.every((p) => p.questionCount === 0) ? "reviewing_own" : "clarifying";
+      if (checkTransition(s, to, now).ok) return (await move(s, to)) ?? reread();
+    }
+    if (s.state === "reviewing_own" && s.sharedAt && checkTransition(s, "shared_review", now).ok) {
+      return (await move(s, "shared_review")) ?? reread();
+    }
 
     for (const [from, to] of AUTO_ADVANCE) {
       if (s.state === from && checkTransition(s, to, now).ok) return (await move(s, to)) ?? reread();
@@ -280,4 +305,130 @@ export async function ready(s: SessionDoc, userId: ObjectId): Promise<ActionResu
   );
   if (!updated) return { status: "not_allowed", reason: "changed" };
   return { status: "ok", session: await refresh(updated) };
+}
+
+// ---------- Core loop (M6): telling → clarifying → reviewing_own → shared_review ----------
+
+type Gate = { state: SessionState; i: number } | { error: string };
+
+/** The participant index, if the session is in `state`. */
+function gate(s: SessionDoc, userId: ObjectId, state: SessionState): Gate {
+  const i = idx(s, userId);
+  if (s.state !== state || i < 0) return { error: `not_${state}` };
+  return { state, i };
+}
+
+/** Conditional update of one participant; bumps version; then refresh(). */
+async function update(
+  s: SessionDoc,
+  filter: Record<string, unknown>,
+  change: { $set?: Record<string, unknown>; $unset?: Record<string, ""> },
+): Promise<ActionResult> {
+  const updated = await (await sessions()).findOneAndUpdate(
+    { _id: s._id, state: s.state, ...filter },
+    { ...change, $inc: { version: 1 } },
+    { returnDocument: "after" },
+  );
+  if (!updated) return { status: "not_allowed", reason: "changed" };
+  return { status: "ok", session: await refresh(updated) };
+}
+
+/** telling: share my side with the AI. Saved before any AI call (§9.3.1). Once only. */
+export async function submitSide(s: SessionDoc, userId: ObjectId, text: string): Promise<ActionResult> {
+  const g = gate(s, userId, "telling");
+  if ("error" in g) return { status: "not_allowed", reason: g.error };
+  if (s.participants[g.i].submittedAt) return { status: "not_allowed", reason: "already_submitted" };
+  await addEntry(s._id, userId, { kind: "side", text, inputMode: "typed" });
+  return update(s, { [`participants.${g.i}.submittedAt`]: { $exists: false } }, { $set: { [`participants.${g.i}.submittedAt`]: new Date() } });
+}
+
+/** clarifying: answer (or skip, text = null) question `index`, in order. */
+export async function answerQuestion(s: SessionDoc, userId: ObjectId, index: number, text: string | null): Promise<ActionResult> {
+  const g = gate(s, userId, "clarifying");
+  if ("error" in g) return { status: "not_allowed", reason: g.error };
+  const p = s.participants[g.i];
+  const done = p.answeredCount ?? 0;
+  if (p.clarifiedAt || index !== done || index >= (p.questionCount ?? 0)) return { status: "not_allowed", reason: "wrong_question" };
+  await addEntry(s._id, userId, { kind: "clarify_answer", index, text });
+  const last = done + 1 >= (p.questionCount ?? 0);
+  return update(
+    s,
+    { [`participants.${g.i}.answeredCount`]: p.answeredCount ?? { $exists: false } },
+    { $set: { [`participants.${g.i}.answeredCount`]: done + 1, ...(last && { [`participants.${g.i}.clarifiedAt`]: new Date() }) } },
+  );
+}
+
+/** reviewing_own: my summary is ready, not being rewritten, not yet confirmed. */
+function reviewGate(s: SessionDoc, userId: ObjectId): Gate {
+  const g = gate(s, userId, "reviewing_own");
+  if ("error" in g) return g;
+  const p = s.participants[g.i];
+  if (!p.summaryAt || p.rewriting) return { error: "summary_not_ready" };
+  if (p.ownConfirmedAt) return { error: "already_confirmed" };
+  return g;
+}
+const editable = (i: number) => ({
+  [`participants.${i}.summaryAt`]: { $exists: true },
+  [`participants.${i}.rewriting`]: { $ne: true },
+  [`participants.${i}.ownConfirmedAt`]: { $exists: false },
+});
+
+/** "Yes, this is me". */
+export async function acceptSummary(s: SessionDoc, userId: ObjectId): Promise<ActionResult> {
+  const g = reviewGate(s, userId);
+  if ("error" in g) return { status: "not_allowed", reason: g.error };
+  await setSummaryConfirmed(s._id, userId, true);
+  return update(s, editable(g.i), { $set: { [`participants.${g.i}.ownConfirmedAt`]: new Date() } });
+}
+
+/** "Edit myself": replaces the summary text; it stays private until confirmed. */
+export async function editSummary(s: SessionDoc, userId: ObjectId, text: string): Promise<ActionResult> {
+  const g = reviewGate(s, userId);
+  if ("error" in g) return { status: "not_allowed", reason: g.error };
+  await editSummaryText(s._id, userId, text);
+  return update(s, editable(g.i), {});
+}
+
+/** "Explain to the AI": saves the correction, then the AI rewrites (rewrite_own). */
+export async function explainSummary(s: SessionDoc, userId: ObjectId, text: string, reasons: string[]): Promise<ActionResult> {
+  const g = reviewGate(s, userId);
+  if ("error" in g) return { status: "not_allowed", reason: g.error };
+  await addEntry(s._id, userId, { kind: "explain", text, reasons });
+  return update(s, editable(g.i), { $set: { [`participants.${g.i}.rewriting`]: true } });
+}
+
+/** "Change my summary" while waiting for the partner to confirm. */
+export async function reopenSummary(s: SessionDoc, userId: ObjectId): Promise<ActionResult> {
+  const g = gate(s, userId, "reviewing_own");
+  if ("error" in g) return { status: "not_allowed", reason: g.error };
+  if (!s.participants[g.i].ownConfirmedAt || s.sharedAt) return { status: "not_allowed", reason: "not_confirmed" };
+  await setSummaryConfirmed(s._id, userId, false);
+  return update(s, { [`participants.${g.i}.ownConfirmedAt`]: { $exists: true }, sharedAt: { $exists: false } }, {
+    $unset: { [`participants.${g.i}.ownConfirmedAt`]: "" },
+  });
+}
+
+/** shared_review: "This is fair". */
+export async function markFair(s: SessionDoc, userId: ObjectId): Promise<ActionResult> {
+  const g = gate(s, userId, "shared_review");
+  if ("error" in g) return { status: "not_allowed", reason: g.error };
+  if (s.participants[g.i].fairAt) return { status: "not_allowed", reason: "already_fair" };
+  return update(s, { [`participants.${g.i}.fairAt`]: { $exists: false } }, { $set: { [`participants.${g.i}.fairAt`]: new Date() } });
+}
+
+/** shared_review: "Something's missing" sends only this partner back to their own
+ *  summary (DR2). The shared view is removed; it is rebuilt after both confirm again. */
+export async function somethingMissing(s: SessionDoc, userId: ObjectId): Promise<ActionResult> {
+  const g = gate(s, userId, "shared_review");
+  if ("error" in g) return { status: "not_allowed", reason: g.error };
+  if (s.participants.every((p) => p.fairAt)) return { status: "not_allowed", reason: "both_found_it_fair" };
+  const reopened = { ...s, participants: s.participants.map((p, i) => (i === g.i ? { ...p, ownConfirmedAt: undefined } : p)) };
+  if (!checkTransition(reopened, "reviewing_own").ok) return { status: "not_allowed", reason: "illegal" };
+
+  const fair = Object.fromEntries(s.participants.map((_, i) => [`participants.${i}.fairAt`, ""] as const));
+  const moved = await move(s, "reviewing_own", {}, { [`participants.${g.i}.ownConfirmedAt`]: "", sharedAt: "", ...fair });
+  if (!moved) return { status: "not_allowed", reason: "changed" };
+  await setSummaryConfirmed(s._id, userId, false);
+  await deleteSharedView(s._id);
+  return { status: "ok", session: moved };
 }

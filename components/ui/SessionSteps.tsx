@@ -3,12 +3,13 @@ import { MaskIcon } from "./Icon";
 // The six session steps (DESIGN.md §2 SessionBar, §3 web left rail).
 export const SESSION_STEPS = ["Check-in", "Your side", "A question", "Your summary", "Shared view", "Next step"] as const;
 
-/** Mobile progress: 6 segments, 4px tall; done = teal, todo = border. */
+/** Mobile progress: 6 segments, 4px tall; done = teal, todo = border. Takes the free
+ *  space in the row; segments are up to 14px and shrink when the step label is long. */
 export function StepProgress({ step }: { step: number }) {
   return (
-    <span className="flex gap-1" aria-hidden>
+    <span className="flex min-w-0 flex-1 gap-1" aria-hidden>
       {SESSION_STEPS.map((_, i) => (
-        <span key={i} className={`h-1 w-3.5 rounded-full ${i < step ? "bg-a" : "bg-border"}`} />
+        <span key={i} className={`h-1 min-w-1 max-w-3.5 flex-1 rounded-full ${i < step ? "bg-a" : "bg-border"}`} />
       ))}
     </span>
   );

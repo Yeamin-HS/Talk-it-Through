@@ -6,6 +6,19 @@ import type { Role, UserDoc } from "@/lib/auth";
 import { isOnline, isPresent } from "@/lib/presence";
 import { AWAY_NOTICE_MS, isActive, stepOf, type CancelReason, type PauseKind, type SessionState, type TopicType } from "./machine";
 import type { SessionDoc } from "./store";
+import { aiStatus, type AiStatus } from "./ai";
+import { myQuestions, mySummary, readSharedView, type Question } from "./content";
+
+/** States that show the shared view (both confirmed it, §7.3). */
+const SHARED_STATES: SessionState[] = ["shared_review", "options_shown", "recommendation_shown", "planning", "wrap_up"];
+
+export interface SharedView {
+  A: { label: string; text: string; edited: boolean };
+  B: { label: string; text: string; edited: boolean };
+  agree: string[];
+  differ: string[];
+  misunderstandings: string[];
+}
 
 /** What the partner can see of the other's presence: no timestamps, no activity. */
 export type PartnerPresence = "offline" | "online" | "here";
@@ -24,8 +37,25 @@ export interface SessionView {
   step: number | null;
   /** While paused: who paused and why (no content), and when (for the timer). */
   pause: { byMe: boolean; kind: PauseKind; at: string; resumeTo: SessionState | null } | null;
-  /** My own check-in rating is mine only; the partner only sees that I checked in. */
-  me: { label: string; role: Role; joined: boolean; checkIn: number | null; ready: boolean };
+  /** "working" / "break" while the AI has something to do; the same for both (§9.3). */
+  assistant: AiStatus;
+  /** My own check-in rating is mine only; the partner only sees that I checked in.
+   *  questions / summary are mine only (private, §8.1). */
+  me: {
+    label: string;
+    role: Role;
+    joined: boolean;
+    checkIn: number | null;
+    ready: boolean;
+    submitted: boolean;
+    questions: Question[] | null; // clarifying: the AI's questions to me
+    answered: number;
+    clarified: boolean;
+    summary: { text: string; feelings: string[]; needs: string[]; edited: boolean } | null;
+    rewriting: boolean;
+    confirmed: boolean;
+    fair: boolean;
+  };
   partner: {
     label: string;
     role: Role;
@@ -35,7 +65,14 @@ export interface SessionView {
     away: boolean;
     checkedIn: boolean;
     ready: boolean;
+    // Progress only, never content (DR1, DR2).
+    submitted: boolean;
+    clarified: boolean;
+    confirmed: boolean;
+    fair: boolean;
   };
+  /** Both confirmed summaries + insights, once both confirmed (shared_review on). */
+  shared: SharedView | null;
 }
 
 type Labels = Map<string, { label: string; role: Role }>;
@@ -48,7 +85,8 @@ async function labelsFor(coupleId: ObjectId): Promise<Labels> {
   return new Map(list.map((u) => [u._id.toHexString(), { label: u.displayLabel ?? u.username, role: u.role }]));
 }
 
-export async function buildView(s: SessionDoc, viewerId: ObjectId): Promise<SessionView> {
+/** `content: false` skips the private/shared content (for the "unchanged" poll reply). */
+export async function buildView(s: SessionDoc, viewerId: ObjectId, { content = true } = {}): Promise<SessionView> {
   const labels = await labelsFor(s.coupleId);
   const mine = s.participants.find((p) => p.userId.equals(viewerId));
   const theirs = s.participants.find((p) => !p.userId.equals(viewerId));
@@ -62,6 +100,20 @@ export async function buildView(s: SessionDoc, viewerId: ObjectId): Promise<Sess
 
   const me = labels.get(mine.userId.toHexString());
   const partner = labels.get(theirs.userId.toHexString());
+
+  // Private content: always read with the viewer's own id (§8.1).
+  const questions =
+    content && s.state === "clarifying" && (mine.questionCount ?? 0) > 0 ? await myQuestions(s._id, viewerId) : null;
+  const sum = content && s.state === "reviewing_own" && mine.summaryAt ? await mySummary(s._id, viewerId) : null;
+  const sv = content && SHARED_STATES.includes(s.state) && s.sharedAt ? await readSharedView(s._id, mine.role) : null;
+  const labelOf = (role: Role) => (role === mine.role ? me?.label : partner?.label) ?? "";
+  const shared: SharedView | null = sv && {
+    A: { label: labelOf("A"), text: sv.summaries.A, edited: sv.summaries.editedA },
+    B: { label: labelOf("B"), text: sv.summaries.B, edited: sv.summaries.editedB },
+    agree: sv.agree,
+    differ: sv.differ,
+    misunderstandings: sv.misunderstandings,
+  };
   return {
     id: s._id.toHexString(),
     version: s.version,
@@ -82,7 +134,16 @@ export async function buildView(s: SessionDoc, viewerId: ObjectId): Promise<Sess
       joined: !!mine.joinedAt,
       checkIn: mine.checkIn?.rating ?? null,
       ready: !!mine.readyAt,
+      submitted: !!mine.submittedAt,
+      questions,
+      answered: mine.answeredCount ?? 0,
+      clarified: !!mine.clarifiedAt,
+      summary: sum && { text: sum.summary, feelings: sum.keyFeelings, needs: sum.keyNeeds, edited: sum.edited },
+      rewriting: !!mine.rewriting,
+      confirmed: !!mine.ownConfirmedAt,
+      fair: !!mine.fairAt,
     },
+    assistant: aiStatus(s),
     partner: {
       label: partner?.label ?? "",
       role: theirs.role,
@@ -93,6 +154,11 @@ export async function buildView(s: SessionDoc, viewerId: ObjectId): Promise<Sess
         (!theirs.lastSeenAt || Date.now() - theirs.lastSeenAt.getTime() > AWAY_NOTICE_MS),
       checkedIn: !!theirs.checkIn,
       ready: !!theirs.readyAt,
+      submitted: !!theirs.submittedAt,
+      clarified: !!theirs.clarifiedAt,
+      confirmed: !!theirs.ownConfirmedAt,
+      fair: !!theirs.fairAt,
     },
+    shared,
   };
 }

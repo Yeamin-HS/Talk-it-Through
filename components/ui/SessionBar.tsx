@@ -33,7 +33,6 @@ export function SessionBar({
           Step {step} of 6 · {SESSION_STEPS[step - 1]}
         </span>
         <StepProgress step={step} />
-        <span className="flex-1" />
         <span className="flex items-center gap-1.5 whitespace-nowrap">
           <Icon name={partnerOnline ? "dot-8-ok" : "dot-8-neutral"} />
           {partnerLabel} {partnerStatus}

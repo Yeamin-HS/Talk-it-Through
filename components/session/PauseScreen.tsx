@@ -18,6 +18,8 @@ function pauseLabel(v: SessionView): string {
       return v.pause.byMe ? "You left for now" : `${v.partner.label} left for now`;
     case "offline":
       return `${v.partner.label} seems to be offline`;
+    case "assistant":
+      return "Paused: the assistant needs a longer break";
     default:
       return `Paused by ${who}`;
   }
@@ -83,7 +85,11 @@ export function PauseScreen({
         </p>
         <div className="flex flex-col gap-3">
           <p className="text-body text-ink">Take a moment. Breathe in for 4, out for 6.</p>
-          <p className="text-small text-ink-2">Your words are saved. Nothing moves on while you&apos;re paused.</p>
+          <p className="text-small text-ink-2">
+            {view.pause?.kind === "assistant"
+              ? "We couldn't reach the assistant. You can continue later; nothing has been lost."
+              : "Your words are saved. Nothing moves on while you're paused."}
+          </p>
         </div>
 
         <div className="flex w-full flex-col gap-3 rounded-2xl border border-border bg-surface p-4 text-left" aria-live="polite">

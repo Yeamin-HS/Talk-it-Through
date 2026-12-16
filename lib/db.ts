@@ -36,6 +36,13 @@ export async function getCollection<T extends Document>(
   return (await getDb()).collection<T>(name);
 }
 
+/** Closes the cached client (scripts and tests, so Node can exit). */
+export async function closeDb(): Promise<void> {
+  const p = cache._mongoClientPromise;
+  cache._mongoClientPromise = undefined;
+  if (p) await (await p).close();
+}
+
 export async function pingDb(): Promise<boolean> {
   try {
     await (await getDb()).command({ ping: 1 });

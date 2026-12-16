@@ -14,8 +14,8 @@
 | M2 | Credential auth, couple accounts, seed script | ✅ done | 2026-12-14: `npm run test:auth` passes 10/10 against Atlas (no sign-up, single device, lockout, bcrypt only, consent gate). The cross-couple 404 guard is built (`findSessionForUser`); its route-level check runs in M3, when session routes exist. |
 | M3 | Waiting room and presence ("your partner hasn't joined yet") | ✅ done | 2026-12-14: `npm test` 19/19 (auth + waiting room) against Atlas; two isolated browsers reach check_in together (A 1.7 s / B 0.8 s after Join at 390 px; 1.4 s at 1280 px). UI from Figma M04–M06 / W04–W06. |
 | M4 | Session state machine, sync, pause and leave | ✅ done | 2026-12-14: `machine.test.ts` 13/13 (every allowed transition with its gate met and unmet, all 149 other pairs rejected); `npm test` 42/42. Check-in (07) and Pause (18) built and checked in two browsers at 390 and 1280. |
-| M5 | LLM layer and language fixtures | ⬜ todo | |
-| M6 | Core loop: tell, clarify, own summary, shared view | ⬜ todo | **Minimum demoable prototype** |
+| M5 | LLM layer and language fixtures | ✅ done | 2026-12-17: `llm.test.ts` 10/10 (mock, retry, fallback, budget, pacing, no content in logs, overlap, keyword screen); mock flow makes zero Gemini calls; a simulated 429 shows the break to both and recovers (`core.test.ts`). Fixture batch 1 (9 + 1 pair) in `tests/fixtures/results-2026-12-17.md`, **team review pending**. |
+| M6 | Core loop: tell, clarify, own summary, shared view | ✅ done | 2026-12-17: **Minimum demoable prototype.** `core.test.ts` 6/6 (every gate, Something's missing, §8.2 regeneration, §9.3 break and 10-min pause) and `privacy.test.ts` 2/2; `npm test` 60/60. Screens 08–13 and 20 checked at 390 and 1280. |
 | M7 | Options, recommendation, couple plan | ⬜ todo | |
 | M8 | Calm and safety: heat check, safety stop, help | ⬜ todo | |
 | M9 | Wrap-up: save, forget, delete, purge | ⬜ todo | |
@@ -146,6 +146,7 @@ GEMINI_TRANSCRIBE_MODEL=  # Gemini Transcribe 1 model ID (separate quota, used o
 LLM_MOCK=true             # true = canned JSON, no Gemini calls (default during development)
 LLM_DAILY_BUDGET=18       # app-side cap per model per day; 18 on free tier, raise after billing
 LLM_QUOTA_RESET_UTC=08:00 # when Gemini's daily quota resets, in UTC (confirm in AI Studio)
+LLM_RPM=4                 # optional: per-minute pacing per model (§9.2, §9.4); default 4
 SESSION_COOKIE_SECRET=  # random 32+ bytes
 STUDY_MODE=true
 ADMIN_EXPORT_TOKEN=     # protects the researcher export route
@@ -286,23 +287,30 @@ sessions: { _id, coupleId, topicType: "disagreement"|"decision"|"plan"|"checkin"
             startedBy: userId, noteToPartner?: string,      // DR7, shown on join screen
             participants: [{ userId, role, joinedAt?, lastSeenAt?, checkIn?: { rating, at },
                              submittedAt?, clarifiedAt?, ownConfirmedAt?, fairAt?, wantsOptions?,
-                             wantsSuggestion?, planAgreedAt?, readyAt?, doneAt?, saveChoice?, deleteBoth? }],
+                             wantsSuggestion?, planAgreedAt?, readyAt?, doneAt?, saveChoice?, deleteBoth?,
+                             // AI progress, no content (M6):
+                             questionCount?, answeredCount?, summaryAt?, rewriting? }],
             open?: true,                                    // unique per couple while not closed/cancelled
             cancelReason?: "cancel"|"not_now"|"timeout",
-            pause?: { by: userId, kind: "pause"|"cooldown"|"leave"|"offline", at },
+            pause?: { by: userId, kind: "pause"|"cooldown"|"leave"|"offline"|"assistant", at },
             planSkipped?, wrapUpAt?,
+            sharedAt?,                                      // the shared view exists (M6)
+            ai?: { lockUntil?, brk?: { since, attempt, nextAt } },  // AI worker lock + "short break" (§9.3)
             heat?: "low"|"medium"|"high", createdAt, startedAt?, closedAt?, purgeAfter? }
 
 // PRIVATE (author-only) — §8
-privateEntries:   { _id, sessionId, authorId, kind: "side"|"clarify_answer"|"ideas",
-                    text, inputMode: "typed"|"voice", createdAt }
+privateEntries:   { _id, sessionId, authorId, kind: "side"|"clarify_answer"|"ideas"
+                    |"clarify_questions"|"explain",           // the AI's questions to this author; an "Explain to the AI" correction
+                    text?, inputMode?, questions?, index?, reasons?, createdAt, purgeAfter }
 privateSummaries: { _id, sessionId, authorId, summary, keyFeelings[], keyNeeds[],
                     edited: boolean, rewriteCount, confirmedAt? }
 aboutMe:          { _id, userId, notes }
 
 // SHARED (both partners, created only after gates pass)
 sharedViews:  { _id, sessionId, confirmedSummaries: {A, B, editedA, editedB},
-                agree[], differ[], misunderstandings[], createdAt }
+                agree[], differ[], misunderstandings[],   // in A's output language and tone
+                forB?: { agree[], differ[], misunderstandings[] },  // B's, when B's settings differ (DR8)
+                createdAt, purgeAfter }
 optionSets:   { _id, sessionId, options: [{title, why, asksOfA, asksOfB}], suggestion? }
 plans:        { _id, sessionId, text, agreedBy: [] }
 
@@ -388,10 +396,10 @@ events, surveys
 |---|---|---|
 | `note_draft` | topic, the starter's rough note | `{ text }` (the starter edits it) |
 | `put_into_words` | own draft | `{ rewritten }` |
-| `clarify` | one side plus topic | `{ questions: string[1..2] }` |
-| `summarize_own` | one side, answers, About-me | `{ summary, keyFeelings[], keyNeeds[] }` |
+| `clarify` | one side plus topic | `{ questions: [{ text, replies[0..3] }] (0..2) }`: an empty list = no questions needed (§9.2); `replies` are the quick-reply pills of screen 09 |
+| `summarize_own` | one side, answers, About-me | `{ summary, keyFeelings[], keyNeeds[] }`: `summary` is in the **first person** ("I want…") so that what the partner sees after confirmation is exactly what the author confirmed |
 | `rewrite_own` | summary plus "explain to AI" text | same as above |
-| `shared_view` | **both confirmed summaries only** | `{ agree[], differ[], misunderstandings[] }` |
+| `shared_view` | **both confirmed summaries only** | `{ forA: { agree[], differ[], misunderstandings[] }, forB? }`: `forB` only when B's language or tone differs (one call either way) |
 | `options` | shared view | `{ options: [{title, why, asksOfA, asksOfB}] }` (2–3, unranked) |
 | `recommend` | shared view plus options | `{ suggestion, reasoning, caveats }` |
 | `plan_tidy` | the couple's plan | `{ tidied }` |
@@ -535,20 +543,20 @@ Review by hand that the meaning is preserved, the script is mirrored and there's
 - [x] Only one open session per couple.
 
 **Core (DR checks)**
-- [ ] DR1: no AI output until both submit.
-- [ ] DR2: the shared view is blocked until both confirm; an edit shows only a marker.
+- [x] DR1: no AI output until both submit. *(M6, `tests/core.test.ts`: no AI call at all until both have shared.)*
+- [x] DR2: the shared view is blocked until both confirm; an edit shows only a marker. *(M6, `core.test.ts` and `privacy.test.ts`.)*
 - [ ] DR3: options and suggestion each need both taps; 10 sampled outputs have no verdict or blame.
 - [ ] DR4: login to session start takes 4 taps or fewer for the joining partner; voice works on Android Chrome.
 - [ ] DR5: either partner can pause or leave in any active state; a safety cue triggers a private help screen and the partner sees no reason. *(Pause/leave in every active state: verified in M4, `tests/session.test.ts`. Safety cue: M8.)*
-- [ ] DR6: a session closed without a joint save leaves only `events` and `surveys`; `privacy.test.ts` passes.
+- [ ] DR6: a session closed without a joint save leaves only `events` and `surveys`; `privacy.test.ts` passes. *(`privacy.test.ts` passes since M6; the close-and-purge part is M9.)*
 - [ ] DR7: B sees A's own note on the join screen; Not now is gentle.
-- [ ] DR8: fixtures pass review; each partner gets their own output language.
+- [ ] DR8: fixtures pass review; each partner gets their own output language. *(Per-person language is built (M5/M6); fixture batch 1 is waiting for the team's review.)*
 - [ ] DR9: the tone setting visibly changes the register.
 - [ ] DR10: notifications are low by default; the anti-dependency note appears at wrap-up.
 
 **Reliability and quota**
-- [ ] With `LLM_MOCK=true`, a full session makes **zero** Gemini calls.
-- [ ] A forced 429 shows the "short break" message, keeps all input, and recovers via retry or fallback.
+- [ ] With `LLM_MOCK=true`, a full session makes **zero** Gemini calls. *(Verified through shared_review (M5/M6, `core.test.ts`); re-check once M7–M9 add the later steps.)*
+- [x] A forced 429 shows the "short break" message, keeps all input, and recovers via retry or fallback. *(M5, `core.test.ts`.)*
 - [ ] When `LLM_DAILY_BUDGET` is reached, calls skip to the fallback; when both models are spent, Home shows the "resting" message and Start is disabled.
 - [ ] If the AI is unavailable, the local safety keyword screen still triggers `safety_stop` on a test phrase.
 - [ ] A full real session uses **11 or fewer** Gemini calls (checked in `llmUsage`).

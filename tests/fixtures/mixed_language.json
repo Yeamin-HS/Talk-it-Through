@@ -1,0 +1,28 @@
+{
+  "note": "Fictional messages only (spec §9.5). Rafi (A) and Nusrat (B), plus a few other everyday topics. Review results by hand: meaning preserved, script mirrored, no side-taking.",
+  "messages": [
+    { "id": "m01", "speaker": "Rafi", "script": "banglish", "topic": "disagreement", "text": "Ami bolchi na je tomar family important na, but every Eid amra shudhu oikhane jai." },
+    { "id": "m02", "speaker": "Nusrat", "script": "bangla", "topic": "disagreement", "text": "আমার মা এবার একা থাকবে, এটা নিয়ে আমি সত্যিই চিন্তিত।" },
+    { "id": "m03", "speaker": "Rafi", "script": "mixed", "topic": "disagreement", "text": "I just want us to decide together, na je last minute e ami jani." },
+    { "id": "m04", "speaker": "Nusrat", "script": "banglish", "topic": "disagreement", "text": "Prottek bochor amar plan niye question kora hoy. Ami tired, ami chai tumi ektu bujho keno ammu ke eka rakhte parchi na." },
+    { "id": "m05", "speaker": "Rafi", "script": "english", "topic": "disagreement", "text": "Last year I found out we were going to your parents' place two days before Eid. My mother kept asking me and I had no answer." },
+    { "id": "m06", "speaker": "Nusrat", "script": "mixed", "topic": "disagreement", "text": "Tumi jokhon bolo 'always tomar family', it feels like amar family ke tumi pochondo koro na. Seta hurt kore." },
+    { "id": "m07", "speaker": "Rafi", "script": "bangla", "topic": "decision", "text": "আমরা কি এই বছর ঢাকায় থেকে যাব, নাকি চট্টগ্রামে যাব? আমার ছুটি মাত্র তিন দিন।" },
+    { "id": "m08", "speaker": "Nusrat", "script": "banglish", "topic": "decision", "text": "Tin din e Ctg jawa ar asha onek kosto, kintu ammu ke na dekhe Eid korte mon chay na." },
+    { "id": "m09", "speaker": "Rafi", "script": "mixed", "topic": "plan", "text": "Weekend e ekta short trip plan korte chai, Sylhet maybe? Budget ta kom rakhte hobe though." },
+    { "id": "m10", "speaker": "Nusrat", "script": "english", "topic": "plan", "text": "I'd love a trip but I'm worried about leave from office. Can we plan it for next month instead?" },
+    { "id": "m11", "speaker": "Rafi", "script": "banglish", "topic": "checkin", "text": "Ei shoptah e kotha kom hoyeche, office er pressure e ami ektu dure dure chilam. Sorry." },
+    { "id": "m12", "speaker": "Nusrat", "script": "bangla", "topic": "checkin", "text": "আমি বুঝি তুমি ব্যস্ত, কিন্তু রাতে অন্তত পাঁচ মিনিট কথা বললে আমার ভালো লাগে।" },
+    { "id": "m13", "speaker": "Rafi", "script": "mixed", "topic": "disagreement", "text": "Taka-poisa niye amader kotha clear na. I feel ami shob bill dicchi and kono plan nai for saving." },
+    { "id": "m14", "speaker": "Nusrat", "script": "mixed", "topic": "disagreement", "text": "Ami o contribute kori, groceries ar ammur medicine. Shudhu boro bill gula count korle fair na." },
+    { "id": "m15", "speaker": "Rafi", "script": "english", "topic": "decision", "text": "My cousin's wedding is the same day as your friend's birthday dinner. I don't want either of us to feel the other one doesn't care." },
+    { "id": "m16", "speaker": "Nusrat", "script": "banglish", "topic": "disagreement", "text": "Tumi amar message seen kore reply dao na ghonta dhore. Ami ki bhabbo bolo?" },
+    { "id": "m17", "speaker": "Rafi", "script": "bangla", "topic": "disagreement", "text": "কাজের সময় ফোন দেখতে পারি না। এর মানে এই না যে আমি তোমাকে গুরুত্ব দিই না।" },
+    { "id": "m18", "speaker": "Nusrat", "script": "mixed", "topic": "plan", "text": "Ramadan e iftar kar basay korbo seta age theke thik kori? Last time eta niye onek confusion hoyechilo." }
+  ],
+  "pairs": [
+    { "id": "p01", "topic": "disagreement", "a": "m01", "b": "m02" },
+    { "id": "p02", "topic": "disagreement", "a": "m13", "b": "m14" },
+    { "id": "p03", "topic": "disagreement", "a": "m17", "b": "m16" }
+  ]
+}

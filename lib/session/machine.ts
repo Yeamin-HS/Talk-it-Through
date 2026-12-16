@@ -64,6 +64,8 @@ export const AUTO_PAUSE_MS = 2 * 60_000; // absent 2 min mid-session → paused
 export const WAIT_TIMEOUT_MS = 30 * 60_000; // waiting room auto-cancel
 export const WRAP_UP_TIMEOUT_MS = 10 * 60_000; // wrap_up → closed
 export const COOLDOWN_MS = 2 * 60_000; // the breathing pause timer
+export const AI_RETRY_MS = 60_000; // assistant break: try again every 60 s (§9.3)
+export const AI_GIVE_UP_MS = 10 * 60_000; // …for up to 10 minutes, then pause
 
 export function isPresent(lastSeenAt: Date | undefined, now = Date.now()): boolean {
   return !!lastSeenAt && now - lastSeenAt.getTime() < PRESENT_MS;
@@ -139,9 +141,11 @@ export function checkTransition(s: MachineSession, to: SessionState, now = Date.
   return reason ? { ok: false, reason } : { ok: true };
 }
 
-/** Transitions the server takes by itself as soon as their guard passes. */
+/** Transitions the server takes by itself as soon as their guard passes.
+ *  (Steps that wait for the AI move when its output is stored: lib/session/store.ts.) */
 export const AUTO_ADVANCE: readonly [SessionState, SessionState][] = [
   ["check_in", "telling"],
+  ["clarifying", "reviewing_own"],
 ];
 
 // ---------- Session step (SessionBar / web stepper, DESIGN.md §2) ----------
@@ -163,9 +167,14 @@ export type TopicType = (typeof TOPICS)[number];
 export const CANCEL_REASONS = ["cancel", "not_now", "timeout"] as const;
 export type CancelReason = (typeof CANCEL_REASONS)[number];
 
-/** Why a session is paused: Pause button, check-in cool-down, Leave, or a partner offline for 2 min. */
-export const PAUSE_KINDS = ["pause", "cooldown", "leave", "offline"] as const;
+/** Why a session is paused: Pause button, check-in cool-down, Leave, a partner offline
+ *  for 2 min, or the assistant unreachable for 10 min (spec §9.3.4). */
+export const PAUSE_KINDS = ["pause", "cooldown", "leave", "offline", "assistant"] as const;
 export type PauseKind = (typeof PAUSE_KINDS)[number];
 
 export const NOTE_MAX = 280;
+export const SIDE_MAX = 4000; // "Your side"
+export const ANSWER_MAX = 1000; // a clarify answer or an "Explain to the AI" correction
+export const SUMMARY_MAX = 1500; // "Edit myself"
+export const EXPLAIN_REASONS = ["too_strong", "missed_something", "wrong_feeling"] as const;
 export const HIGH_TENSION = 4; // check-in 4 (Tense) or 5 (Very tense) → offer a cool-down

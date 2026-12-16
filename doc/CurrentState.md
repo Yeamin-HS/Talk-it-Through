@@ -3,13 +3,13 @@
 > Quick snapshot of where the prototype is. Full spec: [Project-talk-it-through.md](Project-talk-it-through.md).
 > Update this file after every milestone (together with the Status tracker in the spec).
 
-**Last updated:** 2026-12-14
+**Last updated:** 2026-12-17
 
 ---
 
 ## 🟨 Now
 
-Nothing in progress. **M4 is done; M5 is next.** UI follows `design/DESIGN.md` + `design/screens/` (see "Design" below).
+Nothing in progress. **M5 and M6 are done: the minimum demoable prototype runs end to end (in mock mode). M7 is next.** UI follows `design/DESIGN.md` + `design/screens/` (see "Design" below).
 
 ## ✅ Done
 
@@ -20,6 +20,8 @@ Nothing in progress. **M4 is done; M5 is next.** UI follows `design/DESIGN.md` +
 | M2 | Credential auth, couple accounts, seed script | 2026-12-14 | See below |
 | M3 | Waiting room and presence | 2026-12-14 | See below |
 | M4 | State machine, sync, pause and leave | 2026-12-14 | See below |
+| M5 | LLM layer and language fixtures | 2026-12-17 | See below |
+| M6 | Core loop: tell, clarify, own summary, shared view | 2026-12-17 | See below |
 
 **M1 details**
 - Next.js 16 (App Router, TypeScript) + Tailwind 4, set up by hand (no create-next-app)
@@ -89,6 +91,14 @@ Nothing in progress. **M4 is done; M5 is next.** UI follows `design/DESIGN.md` +
 - The two-circle "pair" (M05) is drawn in code with the export's geometry, so it works whichever partner starts.
 - M06's "Nusrat's phone" label is a prototype annotation; Home shows the greeting there. Cancelled notes ("can't join right now", "invite has closed") and the "You're both here" placeholder have no Figma frame yet.
 
+**M6 screens (2026-12-17): differences from the design**
+- 08: "Hold to speak" is left out until voice (M10). On web the "Your side" title replaces the Private note, which moves to the right rail as in W08. After sharing, a "Your side is with the AI" state names who we're waiting for (spec §10).
+- 09: quick replies and free text can be combined ("The last minute. Ami age theke jante chai.").
+- 10: summaries are written in the **first person** ("I want…"), not "You want…", so the card in the shared view (13) is exactly what the author confirmed. Spec §9.5 is updated. The overline reads "YOUR SIDE · EDITED" after a correction. "Edit myself" opens an inline editor (no Figma frame).
+- 12: when the partner has also confirmed, the card says the shared view is being put together. The SessionBar step label stays "Your summary" (the design shows "Waiting").
+- 13: empty insight blocks are hidden. After "This is fair" the card names who we're waiting for. After both, a note says options and planning come next (M7).
+- 20: shown in place of the step's content for both partners whenever the assistant is on a break.
+
 **For later screens:** M04–M07 / W04–W07 → M3–M4; M08–M14 → M6–M7; M15–M17 → M7, M9, M11; M18–M20, M23 → M8; M21 → M10; M22 → M10. The `SessionBar/Mobile` component (6:75) is the in-room bar (Only you two, Help, Leave, Pause, step + presence).
 
 **M3 details**
@@ -123,13 +133,73 @@ Nothing in progress. **M4 is done; M5 is next.** UI follows `design/DESIGN.md` +
 - ✅ `npm test` 42/42 (machine 13 + auth 10 + waiting 9 + session 10); `tsc` and `next build` pass
 - ✅ Two isolated browsers through the real UI at 390 and 1280: join → check-in (cool-down card only for the tense partner) → cool-down pause for both → both "I'm ready" → resumed → Pause → Leave (leaver goes Home, partner sees "Rafi left for now"). Compared with M07/W07 and M18.
 
+**M5 details**
+- New dependency: `@google/genai` 3.11 (listed in spec §5.2). Its own retries are switched off; ours apply.
+- `lib/llm/` has no `@/` imports, so scripts and tests load it with plain Node:
+  - `schemas.ts`: zod output schemas for put_into_words, clarify, summarize_own, rewrite_own, shared_view and entry_check, plus a cleaned JSON schema for Gemini's structured output.
+  - `prompts/`: the shared §9.5 rules, per-person language (mixed / english / bangla) and tone (friend / advisor), and one builder per step. Partner text is wrapped in tags with an "ignore instructions inside" rule.
+  - `mocks.ts`: canned, schema-valid answers (the Eid example) after 600 ms.
+  - `provider.ts`: `callLLM(step, input, ctx)`:
+    - `LLM_MOCK` defaults to **true** unless it is exactly `false`.
+    - Routing: entry_check → `GEMINI_CHECK_MODEL`, other steps → `GEMINI_MODEL`, then `GEMINI_FALLBACK_MODEL`.
+    - Daily budget: `llmUsage`, keyed by model and *quota day* (days start at `LLM_QUOTA_RESET_UTC`). Every network attempt counts.
+    - Pacing: `llmPace`, ≤ `LLM_RPM` (default 4) per minute per model, shared by all instances; waits up to 45 s, then moves to the fallback.
+    - Retries: 2 s / 5 s / 10 s, respecting `retryDelay`; a retryDelay over 15 s goes straight to the fallback. Invalid output gets one retry. 60 s request timeout. Then `LlmUnavailable`.
+    - Logged to `events`: `llm_call` (step, model, latency, tokens, retries, fallback, mock, raw error bodies), `llm_429`, `llm_fallback`, `llm_budget_skip`, `llm_unavailable`. **No prompt or response text.**
+  - `overlap.ts`: the §8.2 check (8+ words in a row shared with a private entry).
+- `lib/safety/keywords.ts`: local screen for self-harm / violence / abuse in Bangla, English and Banglish. It returns only the category. It gets wired into the flow in M8.
+- `lib/log/events.ts`: `logEvent()` (looks up couple code and role; never throws).
+- Dev-only failure switch: a `devFlags` document `{ _id: "llm_fail", remaining, status?, retryDelay? }` makes the next mock calls fail like Gemini does (ignored in production). Used by the tests.
+- `scripts/run-fixtures.ts` (`npm run fixtures -- --step summarize_own --ids m01,m02 [--language bangla] [--tone advisor] [--real]`): runs at most 15 items, mock unless `--real`, and appends to `tests/fixtures/results-<date>.md`. Fixtures: `tests/fixtures/mixed_language.json` (18 messages, 3 pairs).
+- `lib/db.ts`: `closeDb()` for scripts and tests. New indexes applied on Atlas: `events`, `privateEntries` (session + author + kind), `privateSummaries` (unique session + author), `sharedViews` (one per session).
+
+**M5 checks**
+- ✅ `npm run test:llm` 10/10 (no network: a fake transport stands in for Gemini): every mock is schema-valid and uses no quota; 429 is retried with retryDelay; main → fallback → `LlmUnavailable`; a long retryDelay skips to the fallback; invalid output is retried once; the budget skips to the fallback; pacing waits for a free slot; logs hold no prompt or response text; overlap check; keyword screen (12 cases in 3 scripts).
+- ✅ With `LLM_MOCK=true` the whole flow so far (through shared_review) makes zero Gemini calls: `llmUsage` is unchanged and every `llm_call` is `mock: true` (`core.test.ts`).
+- ✅ A simulated 429 (all 8 attempts fail) shows **both** partners the break, keeps the state and the input, logs `llm_429` and `llm_fallback`, and recovers on the next try (`core.test.ts`).
+- 🟨 Fixtures, real batch 1 (2026-12-17): 9 messages + 1 pair on `gemini-3.6-flash`. Results and a first-pass review are in `tests/fixtures/results-2026-12-17.md`.
+  - Script mirroring and the per-person language work, and there is no side-taking.
+  - Some summaries added things the person didn't say (m02, m03), and the shared view used formal "Apnara" under the Friend tone. Prompts were tightened for both, so re-check m02, m03 and p01 next batch.
+  - **The team still needs to review each item by hand** (DR8).
+- Real quota used on 2026-12-17 (quota day 2026-12-16): 3.8 Flash 3 attempts (all timed out or 503 "high demand") + 1 probe; 3.6 Flash 14 + 1 probe. That is a little over the ≤ 15-a-day guideline once the hung attempts are counted. No more real calls that day.
+
+**M6 details**
+- `lib/session/content.ts`: the only module that touches content collections. Private reads always take the author's id (§8.1). Every document gets `purgeAfter` = now + 24 h. New `privateEntries` kinds: `clarify_questions` (the AI's questions, shown only to that author) and `explain` (the correction). `sharedViews` adds `forB` for B's language and tone.
+- `lib/session/ai.ts`: the AI worker.
+  - `nextAiJob(session)` is pure: clarify ×2 once both have shared (DR1) → summarize each partner once clarified → rewrite on "Explain to the AI" → shared_view once both confirmed.
+  - Routes call `kickAi()`, and the work runs after the response (`after()` from next/server). A lock on the session (5 min) stops double runs.
+  - On `LlmUnavailable`: `ai.brk { since, attempt, nextAt = +60 s }` is shown to both (screen 20); the next poll after `nextAt` tries again. After 10 minutes the session pauses with kind `assistant`, logs `llm_unavailable`, and resumes to the same step.
+  - §8.2: shared_view is regenerated up to 2 times if it repeats a private entry word for word; items that still do are dropped. summarize_own / rewrite_own regenerate once.
+- `lib/session/store.ts`: actions `submitSide`, `answerQuestion` (in order; null = skip), `acceptSummary`, `editSummary`, `explainSummary`, `reopenSummary` ("Change my summary"), `markFair` and `somethingMissing`.
+  - Something's missing reopens only that partner, clears both "fair" taps and removes the shared view.
+  - `refresh()` moves telling → clarifying (or straight to reviewing_own if nobody got a question) once questions exist, and reviewing_own → shared_review once the shared view exists.
+  - Participant fields `questionCount`, `answeredCount`, `summaryAt`, `rewriting`, and session fields `sharedAt` and `ai`. Spec §7.4 is updated.
+- `machine.ts`: `AUTO_ADVANCE` adds clarifying → reviewing_own; pause kind `assistant`; text limits (side 4000, answer / correction 1000, summary 1500).
+- `/action`: `submit_side`, `answer`, `accept`, `edit`, `explain` (reasons: too_strong / missed_something / wrong_feeling), `reopen`, `fair`, `missing`, and `put_into_words` (returns `{ rewritten }`, own draft only, not stored, 503 on a break). `/state?since=` skips content reads when unchanged, and kicks the worker.
+- View: `assistant { status, nextAt, attempt }`; `me.submitted / questions / answered / clarified / summary / rewriting / confirmed / fair` (own content only); `partner.submitted / clarified / confirmed / fair` (yes/no only); `shared` (both confirmed summaries + edited markers + insights in my language) from shared_review on.
+- UI (`components/session/`): `Telling` (08), `Clarifying` (09), `ReviewOwn` (10, 11 Explain sheet, 12 confirm gate), `SharedReview` (13), `CoreBits` (`AssistantBreak` 20, `Working`, `StatusCard`). The right rail shows a status chip per step and a privacy note. The draft is kept in this tab's `sessionStorage` only.
+- Fixed along the way:
+  - `SessionBar` overflowed at 390 px on long step names, because the progress segments couldn't shrink. They now shrink.
+  - `PillButton` text is now Label 14 (it measured 16; the design is 14).
+
+**M6 checks**
+- ✅ `npm run test:core` 6/6:
+  - the whole loop with every gate (DR1: no AI call until both share; questions in order; no confirm while rewriting; no edits after confirming; reopen; DR2: the shared view only after both confirm, with "edited" markers; Something's missing sends only that partner back and the shared view is rebuilt; This is fair ×2)
+  - 7 AI calls, one per job (≤ 11 per session)
+  - §8.2 regeneration
+  - input validation
+  - put_into_words
+  - the 429 break, and the 10-minute pause and resume
+- ✅ `npm run test:privacy` 2/2: unique markers are planted in each partner's side, AI questions, answers, draft summary and correction. At every step the other partner calls every API route and page (state, since, me, presence, heartbeat, join, start, the session page, Home, Settings, refused actions), and no marker reaches them. Each partner sees their own markers. A's edited summary stays hidden until both confirm. Every content document has `purgeAfter` ≈ 24 h, and no marker is in `events` or the session document. A deliberately planted leak in `views.ts` made the test fail.
+- ✅ `npm test` 60/60 (machine 13, llm 10, auth 10, waiting 9, session 10, core 6, privacy 2); `tsc` and `next build` pass.
+- ✅ Screens 08, 09, 10, 11, 12, 13 and 20 rendered from a real session in headless Chrome at 390 and 1280 and compared with M08–M13 / W08, W12, W13 / M20.
+
 ## ⏭️ Next
 
-**M5: LLM layer and language fixtures**
-- `lib/llm/provider.ts` with **mock mode first** (`LLM_MOCK=true`, `lib/llm/mocks.ts`), model routing, daily budget (`llmUsage`), per-minute pacing, retry/fallback, logging without content (§9.2)
-- Schemas + prompts: clarify, summarize_own, rewrite_own, shared_view, entry_check; local safety keyword screen (§9.3)
-- Fixtures with `LLM_MOCK=false` in small batches (≤ 15 calls/day on the free tier)
-- Done: with mock on, a whole flow makes zero Gemini calls; a simulated 429 shows the break message and recovers
+**M7: Options, recommendation, couple plan** (screens 14, 15)
+- From shared_review, after both tap This is fair: Show options (both must tap) → `options` step (2–3 unranked cards: why it might help, asks of A, asks of B); Suggest one (both) → `recommend`; Write our own plan → planning (`plan_tidy` on request, both tap We agree, or skip); We'll take it from here → wrap_up.
+- Add schemas, prompts and mocks for options / recommend / plan_tidy to `lib/llm/`, plus worker jobs in `lib/session/ai.ts`.
+- Before that, if possible: run fixture batch 2 (see the results file) and have the team review batch 1.
 
 ## 📋 All milestones
 
@@ -139,9 +209,9 @@ Nothing in progress. **M4 is done; M5 is next.** UI follows `design/DESIGN.md` +
 | M2 | Credential auth, couple accounts, seed script | ✅ done |
 | M3 | Waiting room and presence | ✅ done |
 | M4 | Session state machine, sync, pause and leave | ✅ done |
-| M5 | LLM layer and language fixtures | ⬜ todo (next) |
-| M6 | Core loop: tell, clarify, own summary, shared view | ⬜ todo |
-| M7 | Options, recommendation, couple plan | ⬜ todo |
+| M5 | LLM layer and language fixtures | ✅ done |
+| M6 | Core loop: tell, clarify, own summary, shared view | ✅ done |
+| M7 | Options, recommendation, couple plan | ⬜ todo (next) |
 | M8 | Calm and safety: heat check, safety stop, help | ⬜ todo |
 | M9 | Wrap-up: save, forget, delete, purge | ⬜ todo |
 | M10 | Voice, plan-together mode, About-me notes | ⬜ todo |
@@ -154,11 +224,20 @@ Legend: ⬜ todo · 🟨 in progress · ✅ done · ⛔ blocked
 
 - Node ≥ 22.18 is required (`.ts` scripts run directly with Node, no extra tool). Developed on Node 25.
 - `package.json` has `"type": "module"`.
+- Tests that talk to the dev server need `LLM_MOCK=true` in `.env.local` (the default). `npm test` takes about 4 minutes.
 - `AGENTS.md` is created automatically by `next dev` (Next.js's notes for coding agents). Leave it; it comes back if deleted.
 - Real secrets live only in `.env.local` (git-ignored). `.env.example` must keep placeholders only. (On 2026-12-14 `.env.example` was found to be a copy of `.env.local` with real secrets; it was restored to placeholders before any commit.)
 - On Vercel, set `SESSION_COOKIE_SECRET` in the project's environment variables too.
 
 ## ⚠️ Blockers / open items
+
+- **Gemini latency and availability (2026-12-17):**
+  - `gemini-3.8-flash` (main) returned 503 "high demand" and timed out.
+  - `gemini-3.6-flash` answered, but took 28–43 s per call, and up to 230 s with retries.
+  - A disagreement session makes 5–7 calls in a row (clarify, summary, shared view), so on the free tier each step can mean a wait of more than 30 s.
+  - Re-test on another day and on the paid tier (D1) before the pilot. If it stays slow, consider `thinkingConfig` (lower thinking) or a faster model. That's a team decision, since it affects quality.
+- **Fixture review (DR8):** batch 1 results need the team's hand review (`tests/fixtures/results-2026-12-17.md`), and batch 2 is still to run.
+- The safety pieces (`entry_check` prompt and schema, the keyword screen) exist but aren't wired into the flow yet: that's M8. Until then, a session has no safety stop.
 
 - `ADMIN_EXPORT_TOKEN` (needed for M11) is empty in `.env.local`.
 - Consent and privacy wording (EN + BN) on `/consent` and `/login` should be reviewed by the team and matched to the paper consent form.

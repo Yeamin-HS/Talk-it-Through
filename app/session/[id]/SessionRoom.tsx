@@ -9,6 +9,11 @@ import { SessionShell } from "@/components/ui/SessionShell";
 import { WebHeader } from "@/components/ui/WebHeader";
 import { WhoIsHere } from "@/components/ui/WhoIsHere";
 import { CheckIn } from "@/components/session/CheckIn";
+import { Clarifying } from "@/components/session/Clarifying";
+import { AssistantBreak } from "@/components/session/CoreBits";
+import { ReviewOwn } from "@/components/session/ReviewOwn";
+import { SharedReview } from "@/components/session/SharedReview";
+import { Telling } from "@/components/session/Telling";
 import { InviteCard } from "@/components/session/InviteCard";
 import { PauseScreen } from "@/components/session/PauseScreen";
 import { HelpSheet, LeaveSheet } from "@/components/session/SessionSheets";
@@ -168,41 +173,70 @@ function Body({ view, onChange }: { view: SessionView; onChange: (v: SessionView
   return <Ended title="This session has ended" body="You can start a new session from home any time." />;
 }
 
+/** The partner's progress in this step: status only, never content (DESIGN.md §2). */
+function partnerChip(view: SessionView): [string, ChipTone] {
+  const p = view.partner;
+  if (p.presence !== "here") return ["Offline", "Neutral"];
+  const steps: Partial<Record<SessionView["state"], [string, string, boolean]>> = {
+    check_in: ["Checked in", "Checking in", p.checkedIn],
+    telling: ["Shared", "Writing", p.submitted],
+    clarifying: ["Done", "Answering", p.clarified],
+    reviewing_own: ["Confirmed", "Reviewing", p.confirmed],
+    shared_review: ["Fair", "Reading", p.fair],
+  };
+  const st = steps[view.state];
+  if (!st) return ["Here", "OK"];
+  return st[2] ? [st[0], "OK"] : [st[1], "Neutral"];
+}
+
 /** Web right rail: WHO'S HERE + a context note (DESIGN.md §3). */
 function RightRail({ view }: { view: SessionView }) {
   const p = view.partner;
-  const partnerChip: [string, ChipTone] =
-    p.presence !== "here"
-      ? ["Offline", "Neutral"]
-      : view.state === "check_in"
-        ? p.checkedIn
-          ? ["Checked in", "OK"]
-          : ["Checking in", "Neutral"]
-        : ["Here", "OK"];
+  const [chip, tone] = partnerChip(view);
+  const mine: [string, ChipTone] = view.state === "reviewing_own" && view.me.confirmed ? ["Confirmed", "OK"] : ["Here", "OK"];
+  const note: Partial<Record<SessionView["state"], React.ReactNode>> = {
+    check_in: <>Your check-in answer is private. {p.label} only sees that you&apos;re done.</>,
+    telling: "Only you can see this. Your partner can't.",
+    clarifying: <>Your answers are private. {p.label} only sees that you&apos;re done.</>,
+    reviewing_own: <>Only you see your summary until you confirm it. Corrections stay private.</>,
+    shared_review: <>An &ldquo;edited&rdquo; marker shows that a summary was corrected, never what was changed.</>,
+  };
   return (
     <>
       <WhoIsHere
         people={[
-          { role: view.me.role, label: view.me.label, you: true, chip: "Here", tone: "OK" },
-          { role: p.role, label: p.label, chip: partnerChip[0], tone: partnerChip[1] },
+          { role: view.me.role, label: view.me.label, you: true, chip: mine[0], tone: mine[1] },
+          { role: p.role, label: p.label, chip, tone },
         ]}
       />
-      {view.state === "check_in" && (
-        <Note tone="Private">Your check-in answer is private. {p.label} only sees that you&apos;re done.</Note>
-      )}
+      {note[view.state] && <Note tone="Private">{note[view.state]}</Note>}
     </>
   );
 }
 
 function ActiveBody({ view, act }: { view: SessionView; act: (body: object) => Promise<boolean> }) {
-  if (view.state === "check_in") return <CheckIn view={view} act={act} />;
-  // telling and later steps are built from M6 on.
-  return (
-    <>
-      <h1 className="text-title text-ink">You&apos;re both checked in</h1>
-      <Note tone="AI">The next step, telling your side privately, is coming soon.</Note>
-    </>
-  );
+  // §9.3: the assistant can't be reached → both see the break; the session keeps its state.
+  if (view.assistant.status === "break") return <AssistantBreak view={view} act={act} />;
+  switch (view.state) {
+    case "check_in":
+      return <CheckIn view={view} act={act} />;
+    case "telling":
+      return <Telling view={view} act={act} />;
+    case "clarifying":
+      return <Clarifying view={view} act={act} />;
+    case "reviewing_own":
+      return <ReviewOwn view={view} act={act} />;
+    case "shared_review":
+      return <SharedReview view={view} act={act} />;
+    default:
+      // options, planning and wrap-up are built from M7 on.
+      return (
+        <>
+          <h1 className="text-title text-ink">The next step is coming soon</h1>
+          <Note tone="AI">Options, your own plan and wrap-up are being built.</Note>
+        </>
+      );
+  }
 }
 
 function Ended({ title, body }: { title: string; body: string }) {

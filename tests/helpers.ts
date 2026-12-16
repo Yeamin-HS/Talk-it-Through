@@ -59,6 +59,10 @@ export async function removeCouples(db: Db, codes: string[]) {
   const coupleIds = couples.map((c) => c._id);
   const users = await db.collection("users").find({ coupleId: { $in: coupleIds } }).toArray();
   const userIds = users.map((u) => u._id);
+  const sessionIds = (await db.collection("sessions").find({ coupleId: { $in: coupleIds } }).toArray()).map((x) => x._id);
+  for (const c of ["privateEntries", "privateSummaries", "sharedViews", "events"]) {
+    await db.collection(c).deleteMany({ sessionId: { $in: sessionIds } });
+  }
   await db.collection("sessions").deleteMany({ coupleId: { $in: coupleIds } });
   await db.collection("authSessions").deleteMany({ userId: { $in: userIds } });
   await db.collection("presence").deleteMany({ _id: { $in: userIds } });
@@ -66,3 +70,15 @@ export async function removeCouples(db: Db, codes: string[]) {
   await db.collection("users").deleteMany({ coupleId: { $in: coupleIds } });
   await db.collection("couples").deleteMany({ code: { $in: codes } });
 }
+
+/** Polls `get` until `ok(value)` (AI work runs after the response, so results arrive a little later). */
+export async function waitFor<T>(get: () => Promise<T>, ok: (v: T) => boolean, what: string, ms = 20_000): Promise<T> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await get();
+    if (ok(v)) return v;
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}: ${JSON.stringify(v).slice(0, 400)}`);
+    await new Promise((r) => setTimeout(r, 300));
+  }
+}
+

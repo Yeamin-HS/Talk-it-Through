@@ -11,6 +11,13 @@ const CONTENT_COLLECTIONS = [
   "plans",
 ];
 
+// Private content is always read by session + author (§8.1); one summary per author.
+const EXTRA: Record<string, IndexDescription[]> = {
+  privateEntries: [{ key: { sessionId: 1, authorId: 1, kind: 1 } }],
+  privateSummaries: [{ key: { sessionId: 1, authorId: 1 }, unique: true }],
+  sharedViews: [{ key: { sessionId: 1 }, unique: true, name: "one_shared_view_per_session" }],
+};
+
 const INDEXES: Record<string, IndexDescription[]> = {
   // Auth (spec §6.4)
   couples: [{ key: { code: 1 }, unique: true }],
@@ -37,12 +44,16 @@ const INDEXES: Record<string, IndexDescription[]> = {
     },
   ],
 
+  // Research events, no content (spec §11). llmUsage / llmPace are keyed by _id (§9.2).
+  events: [{ key: { sessionId: 1 } }, { key: { at: 1 } }, { key: { event: 1, at: 1 } }],
+
   ...Object.fromEntries(
     CONTENT_COLLECTIONS.map((name) => [
       name,
       [
         { key: { sessionId: 1 } },
         { key: { purgeAfter: 1 }, expireAfterSeconds: 0 },
+        ...(EXTRA[name] ?? []),
       ],
     ]),
   ),
