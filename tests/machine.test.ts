@@ -46,7 +46,8 @@ test("every allowed transition passes when its gate is met", () => {
   for (const [from, to] of allowed) {
     const p = [done(), done()];
     if (from === "shared_review" && to === "reviewing_own") delete p[1].ownConfirmedAt; // "Something's missing"
-    const s = session(from, p, from === "paused" ? { prevState: to } : {});
+    const plan = from === "telling" && to === "shared_review" ? { topicType: "plan" as const } : {};
+    const s = session(from, p, from === "paused" ? { prevState: to } : plan);
     assert.deepEqual(checkTransition(s, to, NOW), { ok: true }, `${from} → ${to}`);
   }
 });
@@ -151,6 +152,18 @@ test("a safety stop can happen while paused, without anyone being ready (§8.7)"
   assert.ok(checkTransition(session("paused", [{}, {}], { prevState: "telling" }), "safety_stop", NOW).ok);
 });
 
+test("plan-together mode: ideas → where they meet → plan, without the summary steps or a fair gate", () => {
+  const both = [done(), done()];
+  const plan = { topicType: "plan" as const };
+  assert.ok(checkTransition(session("telling", both, plan), "shared_review", NOW).ok);
+  assert.equal(checkTransition(session("telling", both, plan), "clarifying", NOW).ok, false, "no clarifying in plan mode");
+  assert.equal(checkTransition(session("telling", both), "shared_review", NOW).ok, false, "only in plan mode");
+  assert.equal(checkTransition(session("telling", [done(), fresh()], plan), "shared_review", NOW).ok, false, "both lists first");
+  assert.ok(checkTransition(session("shared_review", [fresh(), fresh()], plan), "planning", NOW).ok, "either partner, no fair gate");
+  assert.equal(checkTransition(session("shared_review", both, plan), "options_shown", NOW).ok, false, "no options in plan mode");
+  assert.deepEqual(["check_in", "telling", "shared_review", "planning", "wrap_up"].map((x) => stepOf(x as SessionState, "plan")), [1, 2, 3, 4, 4]);
+});
+
 test("auto-advance rules are legal transitions", () => {
   for (const [from, to] of AUTO_ADVANCE) assert.ok(canTransition(from, to), `${from} → ${to}`);
 });
@@ -158,6 +171,6 @@ test("auto-advance rules are legal transitions", () => {
 test("helpers: open/active states and the six steps", () => {
   assert.deepEqual(STATES.filter((s) => !isOpen(s)), ["closed", "cancelled", "safety_stop"]);
   assert.deepEqual(STATES.filter(isActive), [...ACTIVE_STATES]);
-  assert.deepEqual(ACTIVE_STATES.map(stepOf), [1, 2, 3, 4, 5, 6, 6, 6, 6]);
+  assert.deepEqual(ACTIVE_STATES.map((x) => stepOf(x)), [1, 2, 3, 4, 5, 6, 6, 6, 6]);
   assert.equal(stepOf("paused"), null);
 });

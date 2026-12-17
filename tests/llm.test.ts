@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { connect } from "./helpers.ts";
 import type { Db, MongoClient } from "mongodb";
 import {
-  LlmHttpError, LlmUnavailable, assistantResting, callLLM, quotaDay, setTransportForTests, type Transport,
+  LlmHttpError, LlmUnavailable, assistantResting, callLLM, modelsFor, quotaDay, setTransportForTests, type Transport,
 } from "../lib/llm/provider.ts";
 import { SCHEMAS, STEPS } from "../lib/llm/schemas.ts";
 import { buildPrompt } from "../lib/llm/prompts/index.ts";
@@ -160,6 +160,27 @@ test("memory (T5): a remembered session reaches the shared prompts only when giv
   const insights = { agree: [], differ: [], misunderstandings: [] };
   const opts = buildPrompt("options", { topic: "decision", ...people, insights, memory: "M" });
   assert.ok(opts.user.includes("<remembered>") && opts.system.includes("background"));
+});
+
+test("transcribe uses GEMINI_TRANSCRIBE_MODEL with its own daily budget, then the fallback", async () => {
+  const TR = `test-transcribe-${process.pid}`;
+  process.env.GEMINI_TRANSCRIBE_MODEL = TR;
+  process.env.LLM_DAILY_BUDGET = "1";
+  process.env.LLM_TRANSCRIBE_DAILY_BUDGET = "5";
+  try {
+    assert.deepEqual(modelsFor("transcribe"), [TR, FALLBACK]);
+    assert.deepEqual(modelsFor("clarify"), [MAIN, FALLBACK], "text steps don't use it");
+    // The text budget (1) is spent on the transcribe model, but its own budget (5) is not.
+    await db.collection("llmUsage").insertOne({ _id: `${quotaDay()}|${TR}` as never, day: quotaDay(), model: TR, count: 3 });
+    const calls = script({ [TR]: [JSON.stringify({ text: "Ami bhalo achi" })] });
+    assert.deepEqual(await callLLM("transcribe", { audio: "AAAA", mimeType: "audio/webm" }), { text: "Ami bhalo achi" });
+    assert.deepEqual(calls, [TR]);
+  } finally {
+    await db.collection("llmUsage").deleteMany({ model: TR });
+    await db.collection("llmPace").deleteOne({ _id: TR as never });
+    await db.collection("events").deleteMany({ "meta.model": TR });
+    delete process.env.LLM_TRANSCRIBE_DAILY_BUDGET;
+  }
 });
 
 test("pacing: a full minute waits for the oldest slot to free up", async () => {

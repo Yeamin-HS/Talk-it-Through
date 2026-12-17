@@ -8,8 +8,9 @@ import { getCollection } from "@/lib/db";
 import { getCoupleCode, type Role, type UserDoc } from "@/lib/auth";
 import { logEvent } from "@/lib/log/events";
 import { screenText } from "@/lib/safety/keywords";
+import { bothRememberPast } from "@/lib/settings";
 import {
-  addEntry, deleteMine, deleteSharedContent, deleteSharedView, editSummaryText, purgeSession, readPlan,
+  addEntry, deleteMine, deleteSharedContent, deleteSharedView, editSummaryText, purgeSession, readIdeaOverlap, readPlan,
   setSummaryConfirmed, startPlan, writePlan,
 } from "./content";
 import {
@@ -23,6 +24,7 @@ import {
   WAIT_TIMEOUT_MS,
   checkTransition,
   isActive,
+  isPlanMode,
   type CancelReason,
   type Choice,
   type MachineParticipant,
@@ -209,7 +211,11 @@ async function step(s: SessionDoc, now: number): Promise<SessionDoc | null> {
     if (gone) return (await pauseSession(s, gone.userId, "offline")) ?? reread();
 
     // Steps that wait for the AI: move once its output is stored (lib/session/ai.ts).
-    if (s.state === "telling" && s.participants.every((p) => p.questionCount !== undefined)) {
+    // Plan-together mode: both idea lists → where they meet (screen 22).
+    if (s.state === "telling" && isPlanMode(s) && s.sharedAt && checkTransition(s, "shared_review", now).ok) {
+      return (await move(s, "shared_review")) ?? reread();
+    }
+    if (s.state === "telling" && !isPlanMode(s) && s.participants.every((p) => p.questionCount !== undefined)) {
       // clarify asked nobody anything → straight to the summaries (§9.2)
       const to = s.participants.every((p) => p.questionCount === 0) ? "reviewing_own" : "clarifying";
       if (checkTransition(s, to, now).ok) return (await move(s, to)) ?? reread();
@@ -419,12 +425,19 @@ async function update(
   return { status: "ok", session: await refresh(updated) };
 }
 
-/** telling: share my side with the AI. Saved before any AI call (§9.3.1). Once only. */
-export async function submitSide(s: SessionDoc, userId: ObjectId, text: string): Promise<ActionResult> {
+/** telling: share my side (or, in plan-together mode, my ideas) with the AI. Saved before
+ *  any AI call (§9.3.1). Once only. `inputMode` = typed, or voice if any of it was spoken. */
+export async function submitSide(
+  s: SessionDoc,
+  userId: ObjectId,
+  text: string,
+  inputMode: "typed" | "voice" = "typed",
+): Promise<ActionResult> {
   const g = gate(s, userId, "telling");
   if ("error" in g) return { status: "not_allowed", reason: g.error };
   if (s.participants[g.i].submittedAt) return { status: "not_allowed", reason: "already_submitted" };
-  await addEntry(s._id, userId, { kind: "side", text, inputMode: "typed" });
+  await addEntry(s._id, userId, { kind: isPlanMode(s) ? "ideas" : "side", text, inputMode });
+  await logEvent("side_submitted", ctxOf(s, userId), { inputMode, kind: isPlanMode(s) ? "ideas" : "side" });
   const now = new Date();
   // checkDueAt: the safety check (entry_check) runs before the AI does anything else with it.
   return update(
@@ -556,7 +569,7 @@ export async function wantSuggestion(s: SessionDoc, userId: ObjectId): Promise<A
   return update(s, { optionsAt: { $exists: true } }, { $set: { [`participants.${g.i}.wantsSuggestion`]: true } });
 }
 
-const CHOICE_TARGET: Record<Choice, SessionState> = { plan: "planning", done: "wrap_up", skip_plan: "wrap_up" };
+const CHOICE_TARGET: Record<Choice, SessionState> = { plan: "planning", done: "wrap_up", skip_plan: "wrap_up", suggested: "planning" };
 
 /** "Write our own plan" / "We'll take it from here" / "Skip the plan": either partner (T3).
  *  The other sees who chose it. */
@@ -567,7 +580,13 @@ export async function choose(s: SessionDoc, userId: ObjectId, kind: Choice): Pro
   const next = kind === "skip_plan" ? { ...s, planSkipped: true } : s;
   const check = checkTransition(next, to);
   if (!check.ok) return { status: "not_allowed", reason: check.reason };
-  if (to === "planning") await startPlan(s._id);
+  if (kind === "suggested") {
+    // "Use this as our plan" (screen 22): the AI's starting point, in the chooser's language.
+    const me = s.participants[idx(s, userId)];
+    const overlap = isPlanMode(s) && s.state === "shared_review" ? await readIdeaOverlap(s._id, me.role) : null;
+    if (!overlap) return { status: "not_allowed", reason: "no_suggested_plan" };
+    await startPlan(s._id, overlap.suggestedPlan);
+  } else if (to === "planning") await startPlan(s._id);
   const moved = await move(s, to, { choice: { by: userId, kind, at: new Date() }, ...(kind === "skip_plan" && { planSkipped: true }) });
   return moved ? { status: "ok", session: moved } : { status: "not_allowed", reason: "changed" };
 }
@@ -654,6 +673,8 @@ export async function setSaveChoice(s: SessionDoc, userId: ObjectId, choice: Sav
   const g = wrapGate(s, userId);
   if ("error" in g) return { status: "not_allowed", reason: g.error };
   if (s.participants[g.i].deletedAt && choice !== "none") return { status: "not_allowed", reason: "deleted_for_me" };
+  // "Remember for next time" needs "Remember past sessions" on for both (screen 21, T5).
+  if (choice === "remember" && !(await bothRememberPast(s.coupleId))) return { status: "not_allowed", reason: "memory_off" };
   const r = await update(s, notFinished(g.i), {
     $set: { [`participants.${g.i}.saveChoice`]: choice },
     // Choosing to keep it takes back an earlier "Delete for both".
@@ -774,6 +795,8 @@ export async function savedSessions(coupleId: ObjectId, userId: ObjectId): Promi
 /** T5 / G12: the couple's most recent session that BOTH chose to remember, and that
  *  nobody has forgotten or deleted. The AI may use it as background in a later session. */
 export async function rememberedSession(coupleId: ObjectId, excludeId?: ObjectId): Promise<SessionDoc | null> {
+  // "Remember past sessions" (screen 21) must be on for both; turning it off keeps saves unused.
+  if (!(await bothRememberPast(coupleId))) return null;
   return (await sessions()).findOne(
     {
       coupleId,

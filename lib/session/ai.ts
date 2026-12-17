@@ -15,11 +15,11 @@ import { getCollection } from "@/lib/db";
 import type { UserDoc } from "@/lib/auth";
 import { LlmUnavailable, callLLM } from "@/lib/llm/provider";
 import { overlapsPrivate } from "@/lib/llm/overlap";
-import type { InsightsOut, OptionOut, SuggestionOut } from "@/lib/llm/schemas";
+import type { InsightsOut, OptionOut, OverlapOut, SuggestionOut } from "@/lib/llm/schemas";
 import type { Reader, SharedInput } from "@/lib/llm/prompts";
 import { logEvent } from "@/lib/log/events";
 import { screenText } from "@/lib/safety/keywords";
-import { ACTIVE_STATES, AI_GIVE_UP_MS, AI_RETRY_MS, isActive } from "./machine";
+import { ACTIVE_STATES, AI_GIVE_UP_MS, AI_RETRY_MS, isActive, isPlanMode } from "./machine";
 import * as content from "./content";
 import {
   getSession, pauseSession, refresh, rememberedSession, safetyStop, type AiBreak, type Participant, type SessionDoc,
@@ -31,6 +31,7 @@ const MAX_JOBS_PER_RUN = 6;
 export type AiJob =
   | { kind: "check" | "clarify" | "summarize" | "rewrite"; i: number }
   | { kind: "shared_view" }
+  | { kind: "overlap" }
   | { kind: "options" }
   | { kind: "recommend" };
 
@@ -45,6 +46,8 @@ export function nextAiJob(s: SessionDoc): AiJob | null {
   }
   if (!isActive(s.state)) return null;
   const both = ps.length === 2 && ps.every((p) => p.submittedAt);
+  // Plan-together mode: once both lists are in (and checked), one plan_overlap call. Nothing else.
+  if (isPlanMode(s)) return s.state === "telling" && both && !s.sharedAt ? { kind: "overlap" } : null;
   if (s.state === "telling" && both) {
     // DR1: no AI output until both have shared their side.
     const i = ps.findIndex((p) => p.questionCount === undefined);
@@ -202,6 +205,7 @@ async function doJob(s: SessionDoc, job: AiJob) {
   const topic = s.topicType;
 
   if (job.kind === "shared_view") return sharedView(s, who);
+  if (job.kind === "overlap") return ideaOverlap(s, who);
   if (job.kind === "options") return options(s, who);
   if (job.kind === "recommend") return recommend(s, who);
 
@@ -332,6 +336,48 @@ async function sharedView(s: SessionDoc, who: People) {
     { $set: { sharedAt: new Date() } },
   );
   if (!ok.modifiedCount) await content.deleteSharedView(s._id); // a summary was reopened meanwhile
+}
+
+// ---------- Plan-together mode (M10, screen 22) ----------
+
+const overlapTexts = (o?: OverlapOut) => (o ? [o.title, ...o.overlaps, ...o.differences.map((d) => d.idea), o.suggestedPlan] : []);
+const FALLBACK_PLAN = "Start with the ideas you both listed, then add one idea from each of you.";
+
+/** Both private idea lists → what both listed, what only one listed, and a starting plan.
+ *  Shown to both, so §8.2 applies: regenerate if it repeats a list word for word (8+ words),
+ *  then drop any item that still does. */
+async function ideaOverlap(s: SessionDoc, who: People) {
+  const a = s.participants.find((p) => p.role === "A")!;
+  const b = s.participants.find((p) => p.role === "B")!;
+  const pa = who.get(a.userId.toHexString())!;
+  const pb = who.get(b.userId.toHexString())!;
+  const ideas = await content.bothIdeas(s._id, a.userId, b.userId);
+  const input = {
+    topic: s.topicType,
+    a: { name: pa.name, ideas: ideas.A, reader: pa.reader },
+    b: { name: pb.name, ideas: ideas.B, reader: pb.reader },
+    memory: await memoryFor(s, who, "plan_overlap"),
+  };
+  const ctx = { sessionId: s._id, coupleId: s.coupleId };
+  const privates = await allPrivateTexts(s);
+  let out = await callLLM("plan_overlap", input, ctx);
+  for (let tries = 1; tries < 3 && overlapsPrivate([...overlapTexts(out.forA), ...overlapTexts(out.forB)], privates); tries++) {
+    out = await callLLM("plan_overlap", input, ctx);
+  }
+  const clean = (o: OverlapOut): OverlapOut => {
+    const ok = (t: string) => !overlapsPrivate([t], privates);
+    return {
+      title: ok(o.title) ? o.title : "",
+      overlaps: o.overlaps.filter(ok),
+      differences: o.differences.filter((d) => ok(d.idea)),
+      suggestedPlan: ok(o.suggestedPlan) ? o.suggestedPlan : FALLBACK_PLAN,
+    };
+  };
+  await content.putIdeaOverlap(s._id, clean(out.forA), out.forB && clean(out.forB));
+  await (await sessions()).updateOne(
+    { _id: s._id, $or: [{ state: "telling" }, { state: "paused", prevState: "telling" }] },
+    { $set: { sharedAt: new Date() } },
+  );
 }
 
 // ---------- Options and suggestion (M7): input is the shared view only (spec §9.5) ----------

@@ -19,7 +19,7 @@
 | M7 | Options, recommendation, couple plan | ✅ done | 2026-12-17: `options.test.ts` 6/6 (options and suggestion each need both taps; either partner can write a plan, take it from here or skip; the shared plan uses revisions, and any edit clears both agreements; tidy on request; another couple gets 404); privacy test extended through planning; `npm test` 66/66. Screens 13 (next step), 14 and 15 checked at 390 and 1280. |
 | M8 | Calm and safety: heat check, safety stop, help | ✅ done | 2026-12-17: `safety.test.ts` 7/7: a cue stops the session, and only the writer sees help (19). The partner sees "paused" (23), and nothing in their data names the reason. With the AI down, the keyword screen still stops the session, and nothing moves past telling unchecked. Cues in answers and own edits are caught too. A high-heat pause suggestion goes to the writer only. Home shows "resting" and Start is refused (503). The `llm.test.ts` resting test also passes. Screens 19, 23 and the heat card were checked at 390 and 1280. |
 | M9 | Wrap-up: save, forget, delete, purge | ✅ done | 2026-12-17: `wrapup.test.ts` 8/8: without a joint save every content document is deleted at close (DR6), and a full session makes 11 AI calls. Both must choose save or remember. Saved sessions keep only the shared summaries and plan, with no TTL. Delete for me and Delete for both work in wrap-up and on saved sessions, Forget this works, the partner is told of every change, and the time rules hold. `privacy.test.ts` now runs through to the close. Screen 16, the saved session and the Home list were checked at 390 and 1280. 2026-12-18: the rest of the wrap-up. Finish now leads to the micro-survey (17), and "Remember for next time" now feeds the next session's shared steps until either partner forgets it (T5, G12). `wrapup.test.ts` is now 10/10. |
-| M10 | Voice, plan-together mode, About-me notes | ⬜ todo | |
+| M10 | Voice, plan-together mode, About-me notes | ✅ done | 2026-12-18: plan-together mode: each partner lists ideas privately, then one `plan_overlap` call gives screen 22, and either partner can start from the suggestion or write their own. Voice: "Hold to speak" sends the recording once to the transcribe model, and it is never stored. Settings (screen 21): language, tone with a preview, About-me notes, notifications, and "Remember past sessions", needed by both for memory. `plan.test.ts` 6/6, `voice.test.ts` 4/4, `settings.test.ts` 3/3, `llm.test.ts` 13/13, `machine.test.ts` 16/16; privacy extended to About-me. Hold to speak was checked in headless Chrome with a fake microphone. **Still to check on a real Android phone (DR4).** Screens 08, 21 and 22 were checked at 390 and 1280. |
 | M11 | Research logging, micro-survey, CSV export | ⬜ todo | |
 | M12 | Polish and pilot checklist | ⬜ todo | |
 
@@ -147,6 +147,8 @@ LLM_MOCK=true             # true = canned JSON, no Gemini calls (default during 
 LLM_DAILY_BUDGET=18       # app-side cap per model per day; 18 on free tier, raise after billing
 LLM_QUOTA_RESET_UTC=08:00 # when Gemini's daily quota resets, in UTC (confirm in AI Studio)
 LLM_RPM=4                 # optional: per-minute pacing per model (§9.2, §9.4); default 4
+LLM_TRANSCRIBE_DAILY_BUDGET=280 # optional: app-side cap for GEMINI_TRANSCRIBE_MODEL (its own quota, §9.1)
+LLM_TRANSCRIBE_RPM=20     # optional: per-minute pacing for GEMINI_TRANSCRIBE_MODEL
 SESSION_COOKIE_SECRET=  # random 32+ bytes
 STUDY_MODE=true
 ADMIN_EXPORT_TOKEN=     # protects the researcher export route
@@ -314,7 +316,13 @@ privateEntries:   { _id, sessionId, authorId, kind: "side"|"clarify_answer"|"ide
                     text?, inputMode?, questions?, index?, reasons?, createdAt, purgeAfter }
 privateSummaries: { _id, sessionId, authorId, summary, keyFeelings[], keyNeeds[],
                     edited: boolean, rewriteCount, confirmedAt? }
-aboutMe:          { _id, userId, notes }
+aboutMe:          { _id, userId, notes, updatedAt }     // one per user (M10); only for that user's own summaries (T4)
+// users.settings: { outputLanguage, tone, notifications: "low"|"off", rememberPast?: boolean }  (screen 21, M10)
+// privateEntries "side" / "ideas" carry inputMode: "typed" | "voice" (voice = any of it was spoken)
+
+// SHARED, plan-together mode (M10): where both idea lists meet, in the AI's words
+ideaOverlaps: { _id, sessionId, overlap: { title, overlaps[], differences: [{ idea, from: "A"|"B" }], suggestedPlan },
+                forB?, createdAt, purgeAfter }
 
 // SHARED (both partners, created only after gates pass)
 sharedViews:  { _id, sessionId, confirmedSummaries: {A, B, editedA, editedB},
@@ -373,7 +381,7 @@ surveys:      { _id, sessionId, coupleCode, role, skipped, answers?: { accurate,
 
 ### 9.2 `lib/llm/provider.ts`: `callLLM(step, input, schema)`
 - **Mock mode:** if `LLM_MOCK=true`, return schema-valid canned JSON for the step (from `lib/llm/mocks.ts`) after a 600 ms delay, with no network call. Use mock mode for all UI and flow work. Turn it off only to test prompts, run the language fixtures or pilot.
-- Model routing: `transcribe` uses `GEMINI_TRANSCRIBE_MODEL`; `heat_check` and `safety_check` use `GEMINI_CHECK_MODEL`; everything else uses `GEMINI_MODEL`.
+- Model routing: `transcribe` uses `GEMINI_TRANSCRIBE_MODEL`; `heat_check` and `safety_check` use `GEMINI_CHECK_MODEL`; everything else uses `GEMINI_MODEL`. The transcribe model has its own budget and pacing (`LLM_TRANSCRIBE_DAILY_BUDGET`, `LLM_TRANSCRIBE_RPM`).
 - Uses JSON structured output and validates the result with zod.
 - **App-side daily budget:** count calls per model per UTC day in a `llmUsage` collection. Before each call, if a model has reached `LLM_DAILY_BUDGET`, skip straight to the fallback model. This stops us from hitting Google's hard limit mid-session.
 - **Per-minute pacing:** a small in-memory and DB queue keeps calls at **4 per minute or fewer** per model on the free tier, so two partners submitting together don't trigger a 429.
@@ -421,9 +429,9 @@ surveys:      { _id, sessionId, coupleCode, role, skipped, answers?: { accurate,
 | `options` | shared view | `{ forA: { options: [{title, why, asksOfA, asksOfB}] (2–3, unranked) }, forB? }` |
 | `recommend` | shared view plus options | `{ forA: { suggestion, reasoning, caveats }, forB? }` |
 | `plan_tidy` | the couple's plan | `{ tidied }` |
-| `plan_overlap` | both idea lists | `{ overlaps[], differences[], suggestedPlan }` |
+| `plan_overlap` | both idea lists | `{ forA: { title, overlaps[], differences: [{ idea, from: "A"\|"B" }], suggestedPlan }, forB? }`: paraphrased, never copied (§8.2 check applies) |
 | `entry_check` | latest entry | `{ heat: "low"|"medium"|"high", flag: "none"|"abuse"|"self_harm"|"violence", confidence }` (heat and safety in **one** call; see §9.2) |
-| `transcribe` | audio | `{ text }` |
+| `transcribe` | audio (inline, never stored, §8.6) | `{ text }` (may be empty) |
 
 **Language fixtures (`tests/fixtures/mixed_language.json`):** 15–20 fictional mixed messages (e.g. Rafi and Nusrat deciding where to spend Eid):
 - "Ami bolchi na je tomar family important na, but every Eid amra shudhu oikhane jai."
@@ -564,13 +572,13 @@ Review by hand that the meaning is preserved, the script is mirrored and there's
 - [x] DR1: no AI output until both submit. *(M6, `tests/core.test.ts`: no AI call at all until both have shared.)*
 - [x] DR2: the shared view is blocked until both confirm; an edit shows only a marker. *(M6, `core.test.ts` and `privacy.test.ts`.)*
 - [ ] DR3: options and suggestion each need both taps; 10 sampled outputs have no verdict or blame. *(Both taps: verified in M7, `tests/options.test.ts`. The 10 sampled real outputs are planned for the next fixture batch.)*
-- [ ] DR4: login to session start takes 4 taps or fewer for the joining partner; voice works on Android Chrome.
+- [ ] DR4: login to session start takes 4 taps or fewer for the joining partner; voice works on Android Chrome. *(2 taps to join: M3. Voice works end to end in headless Chrome with a fake microphone (M10). Still to try on a real Android phone.)*
 - [x] DR5: either partner can pause or leave in any active state; a safety cue triggers a private help screen and the partner sees no reason. *(Pause/leave: M4, `tests/session.test.ts`. Safety cue: M8, `tests/safety.test.ts`.)*
 - [x] DR6: a session closed without a joint save leaves only `events` and `surveys`; `privacy.test.ts` passes. *(M9, `tests/wrapup.test.ts`: no content document is left; the session document keeps no note. `privacy.test.ts` runs through to the close.)*
 - [ ] DR7: B sees A's own note on the join screen; Not now is gentle.
 - [ ] DR8: fixtures pass review; each partner gets their own output language. *(Per-person language is built (M5/M6); fixture batch 1 is waiting for the team's review.)*
-- [ ] DR9: the tone setting visibly changes the register.
-- [ ] DR10: notifications are low by default; the anti-dependency note appears at wrap-up. *(The note at wrap-up: M9, screen 16. The notifications setting: M10.)*
+- [ ] DR9: the tone setting visibly changes the register. *(Settings shows a preview per tone and language, and every prompt carries the tone rule (M10). Still to confirm in real outputs (fixture batch 2).)*
+- [x] DR10: notifications are low by default; the anti-dependency note appears at wrap-up. *(The note: M9, screen 16. The setting defaults to Low (M10). The app sends no push notifications at all.)*
 
 **Reliability and quota**
 - [ ] With `LLM_MOCK=true`, a full session makes **zero** Gemini calls. *(Verified through shared_review (M5/M6, `core.test.ts`); re-check once M7–M9 add the later steps.)*

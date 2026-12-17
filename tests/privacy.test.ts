@@ -15,6 +15,8 @@ const PRIV = {
   A: { side: tag("asidezq"), question: tag("aquestionzq"), answer: tag("aanswerzq"), draft: tag("adraftzq"), explain: tag("aexplainzq") },
   B: { side: tag("bsidezq"), question: tag("bquestionzq"), answer: tag("banswerzq"), draft: tag("bdraftzq"), explain: tag("bexplainzq") },
 };
+// A's About-me note (T4): never quoted, never shown to the partner.
+const ABOUT_A = tag("aaboutmezq");
 // A's edited summary: private until both confirm, then shared on purpose.
 const A_CONFIRMED = tag("aconfirmedzq");
 
@@ -30,6 +32,7 @@ before(async () => {
   A = await new Device().login("c991-a");
   B = await new Device().login("c991-b");
   other = await new Device().login("c990-a");
+  await A.req("/api/settings", { method: "PATCH", body: JSON.stringify({ aboutMe: `I get quiet when upset ${ABOUT_A}.` }) });
 });
 after(async () => {
   await removeCouples(db, CODES);
@@ -69,7 +72,7 @@ async function assertNoLeak(reader: Device, owner: "A" | "B", step: string, extr
   for (const m of extra) assert.ok(!seen.includes(m), `${step}: ${m} leaked`);
 }
 async function bothWays(step: string, extraForB: string[] = []) {
-  await assertNoLeak(B, "A", step, extraForB);
+  await assertNoLeak(B, "A", step, [ABOUT_A, ...extraForB]);
   await assertNoLeak(A, "B", step);
 }
 

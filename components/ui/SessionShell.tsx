@@ -3,7 +3,7 @@
 import { Logo } from "./Logo";
 import { SessionBar } from "./SessionBar";
 import { SessionControls } from "./SessionControls";
-import { SessionStepper } from "./SessionSteps";
+import { SessionStepper, type StepNames } from "./SessionSteps";
 
 // DESIGN.md §3 session layout.
 //  Mobile: sticky SessionBar on top, then a 16px-padded column (gaps of 20).
@@ -12,6 +12,7 @@ import { SessionStepper } from "./SessionSteps";
 export function SessionShell({
   step,
   stepLabel,
+  steps,
   partner,
   rightRail,
   onHelp,
@@ -20,7 +21,8 @@ export function SessionShell({
   children,
 }: {
   step: number; // 1–6
-  stepLabel?: string; // mobile bar only; the web stepper keeps the six step names
+  stepLabel?: string; // mobile bar only; the web stepper keeps the step names
+  steps?: StepNames; // default: the six steps; plan-together mode has four
   partner: { label: string; online: boolean; status?: string };
   rightRail?: React.ReactNode; // e.g. <WhoIsHere/> and context Notes
   onHelp?: () => void;
@@ -37,6 +39,7 @@ export function SessionShell({
         partnerOnline={partner.online}
         partnerStatus={partner.status}
         stepLabel={stepLabel}
+        steps={steps}
         {...controls}
       />
       <header className="hidden w-full items-center gap-3 border-b border-border bg-surface px-10 py-4 lg:flex">
@@ -45,7 +48,7 @@ export function SessionShell({
       </header>
       <div className="mx-auto flex w-full max-w-[480px] flex-col lg:max-w-[1280px] lg:flex-row lg:items-start lg:gap-8 lg:px-12 lg:py-8">
         <aside className="hidden lg:block">
-          <SessionStepper step={step} />
+          <SessionStepper step={step} steps={steps} />
         </aside>
         <main className="flex w-full flex-col gap-5 px-4 py-5 lg:w-[600px] lg:shrink-0 lg:p-0">{children}</main>
         {rightRail && <aside className="hidden w-[280px] shrink-0 flex-col gap-4 lg:flex">{rightRail}</aside>}

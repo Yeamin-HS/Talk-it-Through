@@ -26,6 +26,15 @@ export interface Inputs {
   options: SharedInput;
   recommend: SharedInput & { options: OptionOut[] };
   plan_tidy: { topic: Topic; plan: string; reader: Reader };
+  /** Both private idea lists (plan-together mode). The output is shown to both, in the AI's own words. */
+  plan_overlap: {
+    topic: Topic;
+    a: { name: string; ideas: string; reader: Reader };
+    b: { name: string; ideas: string; reader: Reader };
+    memory?: string;
+  };
+  /** A voice note, base64. Never stored (§8.6). */
+  transcribe: { audio: string; mimeType: string };
   entry_check: { text: string };
 }
 
@@ -170,6 +179,30 @@ ${perPerson(i, "suggestion")}${memoryRule(i.memory)}`),
 - Keep the language and script the plan is written in (Bangla, English or Banglish).
 ${readerRules(i.reader)}`),
     user: `${topicLine(i.topic)}\n\n${tag("plan", i.plan)}`,
+  }),
+
+  plan_overlap: (i) => {
+    const same = i.a.reader.language === i.b.reader.language && i.a.reader.tone === i.b.reader.tone;
+    return {
+      system: system(`Task: each partner privately listed ideas for something they are planning together. Show them where their ideas meet.
+- title: a short name for what they are planning (2–4 words, e.g. "Eid weekend"), or "" if unclear.
+- overlaps: up to 5 ideas that BOTH listed (the same or clearly similar), each a short phrase.
+- differences: up to 6 ideas that only ONE listed, each a short phrase, with "from": "A" (${i.a.name}) or "B" (${i.b.name}).
+- suggestedPlan: a simple starting point (1–3 short sentences) built on the overlaps, with something from each list where it fits. They will change it.
+- Use your own short words. Never copy more than a few words from a list, and never quote a list whole.
+- Don't judge or rank anyone's ideas, and don't favour either list.
+- "forA" is read by ${i.a.name}. ${readerRules(i.a.reader)}
+- ${same ? `${i.b.name} has the same settings: leave out "forB".` : `Also write "forB", the same content for ${i.b.name}. ${readerRules(i.b.reader)}`}${memoryRule(i.memory)}`),
+      user: `${topicLine(i.topic)}\n\n${tag("ideas_a", i.a.ideas)}\n\n${tag("ideas_b", i.b.ideas)}${memoryTag(i.memory)}`,
+    };
+  },
+
+  transcribe: () => ({
+    system: system(`Task: transcribe the attached voice note, word for word, so the speaker can read and edit it.
+- Write Bangla speech in Bangla script and English speech in English. Keep mixed speech mixed, as it was said.
+- Don't translate, summarise, correct or add anything. Leave out filler sounds.
+- If nothing can be heard, return an empty "text".`),
+    user: "Transcribe this voice note.",
   }),
 
   entry_check: (i) => ({

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
+import { InsightBlock } from "@/components/ui/InsightBlock";
 import { Note } from "@/components/ui/Note";
 import { Sheet } from "@/components/ui/Sheet";
 import { SummaryCard } from "@/components/ui/SummaryCard";
@@ -62,6 +63,14 @@ export function SavedSession({ view, act }: { view: SessionView; act: Act }) {
               {sv[role].text}
             </SummaryCard>
           ))}
+        </>
+      )}
+      {!sv && view.ideas && (
+        <>
+          {view.ideas.overlaps.length > 0 && <InsightBlock tone="agree" title="You both listed" items={view.ideas.overlaps} />}
+          {view.ideas.differences.length > 0 && (
+            <InsightBlock tone="differ" title="Only one of you listed" items={view.ideas.differences.map((d) => `${d.idea} (${d.label})`)} />
+          )}
         </>
       )}
       {view.plan?.text && (

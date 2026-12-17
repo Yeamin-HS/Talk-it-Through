@@ -2,7 +2,7 @@
 
 import { Icon } from "./Icon";
 import { SessionControls } from "./SessionControls";
-import { SESSION_STEPS, StepProgress } from "./SessionSteps";
+import { SESSION_STEPS, StepProgress, type StepNames } from "./SessionSteps";
 
 // DESIGN.md §2 "SessionBar (mobile)": sticky, white, bottom border, px 16, py 10.
 // Row 1: Only you two · Help · Leave · Pause. Row 2: step, 6-segment progress, partner presence.
@@ -12,11 +12,13 @@ export function SessionBar({
   partnerOnline,
   partnerStatus = partnerOnline ? "online" : "offline",
   stepLabel,
+  steps = SESSION_STEPS,
   onHelp,
   onLeave,
   onPause,
 }: {
-  step: number; // 1–6
+  step: number; // 1–6 (1–4 in plan-together mode)
+  steps?: StepNames;
   partnerLabel: string;
   partnerOnline: boolean;
   partnerStatus?: string; // e.g. "online", "joined"
@@ -32,9 +34,9 @@ export function SessionBar({
       </div>
       <div className="mt-2.5 flex items-center gap-2.5 text-[13px] leading-[18px] text-ink-2">
         <span className="whitespace-nowrap">
-          Step {step} of 6 · {stepLabel ?? SESSION_STEPS[step - 1]}
+          Step {step} of {steps.length} · {stepLabel ?? steps[step - 1]}
         </span>
-        <StepProgress step={step} />
+        <StepProgress step={step} steps={steps} />
         <span className="flex items-center gap-1.5 whitespace-nowrap">
           <Icon name={partnerOnline ? "dot-8-ok" : "dot-8-neutral"} />
           {partnerLabel} {partnerStatus}

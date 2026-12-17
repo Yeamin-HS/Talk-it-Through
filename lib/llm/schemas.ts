@@ -27,6 +27,13 @@ const Insights = z.object({
 const Option = z.object({ title: text(120), why: text(400), asksOfA: text(300), asksOfB: text(300) });
 const Options = z.object({ options: z.array(Option).min(2).max(3) });
 const Suggestion = z.object({ suggestion: text(600), reasoning: text(800), caveats: text(500) });
+// Plan-together mode (screen 22): where both idea lists meet, in the AI's own words.
+const Overlap = z.object({
+  title: z.string().trim().max(40), // a short name for the plan, e.g. "Eid weekend"
+  overlaps: z.array(text(120)).max(5),
+  differences: z.array(z.object({ idea: text(120), from: z.enum(["A", "B"]) })).max(6),
+  suggestedPlan: text(600),
+});
 
 export const SCHEMAS = {
   put_into_words: z.object({ rewritten: text(4000) }),
@@ -45,6 +52,10 @@ export const SCHEMAS = {
   recommend: z.object({ forA: Suggestion, forB: Suggestion.optional() }),
   // The couple's own plan, tidied on request; meaning unchanged.
   plan_tidy: z.object({ tidied: text(2000) }),
+  // Plan-together mode: both private idea lists → overlaps, differences, a starting plan (per person, DR8).
+  plan_overlap: z.object({ forA: Overlap, forB: Overlap.optional() }),
+  // A voice note → text (DR4, DR8). May be empty if nothing could be heard.
+  transcribe: z.object({ text: z.string().trim().max(4000) }),
   // Heat and safety in one call (spec §9.2), on every submitted entry (lib/session/ai.ts).
   entry_check: z.object({
     heat: z.enum(["low", "medium", "high"]),
@@ -60,6 +71,7 @@ export type OwnSummaryOut = z.infer<typeof OwnSummary>;
 export type InsightsOut = z.infer<typeof Insights>;
 export type OptionOut = z.infer<typeof Option>;
 export type SuggestionOut = z.infer<typeof Suggestion>;
+export type OverlapOut = z.infer<typeof Overlap>;
 
 // Keys Gemini's responseJsonSchema accepts; others (minLength, maxLength, $schema…) are dropped.
 const KEEP = new Set(["type", "properties", "required", "items", "enum", "minItems", "maxItems", "minimum", "maximum", "description", "anyOf"]);

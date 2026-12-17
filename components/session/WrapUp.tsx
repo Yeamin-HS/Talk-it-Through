@@ -89,8 +89,13 @@ export function WrapUp({ view, act }: { view: SessionView; act: Act }) {
               checked={me.saveChoice === c.value}
               onChange={() => run({ type: "save_choice", choice: c.value })}
               title={c.title}
-              description={c.description}
+              description={
+                c.value === "remember" && !view.canRemember
+                  ? "Both of you need \u201cRemember past sessions\u201d on in Settings first."
+                  : c.description
+              }
               icon={c.icon}
+              disabled={c.value === "remember" && !view.canRemember}
             />
           ))}
         </fieldset>

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { LlmUnavailable, callLLM } from "@/lib/llm/provider";
 import { kickAi } from "@/lib/session/ai";
-import { ANSWER_MAX, EXPLAIN_REASONS, PLAN_MAX, SAVE_CHOICES, SIDE_MAX, SUMMARY_MAX } from "@/lib/session/machine";
+import { ANSWER_MAX, EXPLAIN_REASONS, INPUT_MODES, PLAN_MAX, SAVE_CHOICES, SIDE_MAX, SUMMARY_MAX } from "@/lib/session/machine";
 import { readPlan } from "@/lib/session/content";
 import { loadSession, json } from "@/lib/session/route";
 import {
@@ -20,12 +20,14 @@ export const dynamic = "force-dynamic";
 //   waiting:  cancel (starter) | not_now (partner)
 //   check_in: check_in { rating 1–5, cooldown? }
 //   active:   pause | leave          paused: ready | leave
-//   telling:  put_into_words { text } (own draft only; answers { rewritten }) | submit_side { text }
+//   telling:  put_into_words { text } (own draft only; answers { rewritten }) | submit_side { text, inputMode? }
+//             (plan-together mode: the same, for the idea list)
 //   clarifying: answer { index, text | null (skip) }
 //   reviewing_own: accept | edit { text } | explain { text, reasons } | reopen
 //   shared_review: fair | missing | want_options (both, T2)
 //   options_shown: want_suggestion (both, T2)
 //   shared_review (both fair) / options / suggestion: write_plan | take_it_from_here (either, T3)
+//   shared_review, plan-together mode (either, T3): use_suggested_plan | write_plan
 //   planning: plan_edit { text, rev } | plan_agree { rev } | plan_tidy { rev } | skip_plan
 //   active, after a high-heat entry (writer only): heat_pause | heat_dismiss
 //   wrap_up: save_choice { choice } | delete_me | delete_both | finish
@@ -40,7 +42,8 @@ const Body = z.discriminatedUnion("type", [
   z.object({ type: z.literal("leave") }),
   z.object({ type: z.literal("ready") }),
   z.object({ type: z.literal("put_into_words"), text: text(SIDE_MAX) }),
-  z.object({ type: z.literal("submit_side"), text: text(SIDE_MAX) }),
+  z.object({ type: z.literal("submit_side"), text: text(SIDE_MAX), inputMode: z.enum(INPUT_MODES).optional() }),
+  z.object({ type: z.literal("use_suggested_plan") }),
   z.object({ type: z.literal("answer"), index: z.number().int().min(0).max(1), text: text(ANSWER_MAX).nullable() }),
   z.object({ type: z.literal("accept") }),
   z.object({ type: z.literal("edit"), text: text(SUMMARY_MAX) }),
@@ -105,7 +108,9 @@ function run(s: SessionDoc, user: UserDoc, a: Exclude<Action, { type: "put_into_
     case "ready":
       return ready(s, id);
     case "submit_side":
-      return submitSide(s, id, a.text);
+      return submitSide(s, id, a.text, a.inputMode);
+    case "use_suggested_plan":
+      return choose(s, id, "suggested");
     case "answer":
       return answerQuestion(s, id, a.index, a.text);
     case "accept":

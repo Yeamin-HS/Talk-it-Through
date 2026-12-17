@@ -9,6 +9,7 @@ const CONTENT_COLLECTIONS = [
   "sharedViews",
   "optionSets",
   "plans",
+  "ideaOverlaps",
 ];
 
 // Private content is always read by session + author (§8.1); one summary per author.
@@ -18,6 +19,7 @@ const EXTRA: Record<string, IndexDescription[]> = {
   sharedViews: [{ key: { sessionId: 1 }, unique: true, name: "one_shared_view_per_session" }],
   optionSets: [{ key: { sessionId: 1 }, unique: true, name: "one_option_set_per_session" }],
   plans: [{ key: { sessionId: 1 }, unique: true, name: "one_plan_per_session" }],
+  ideaOverlaps: [{ key: { sessionId: 1 }, unique: true, name: "one_idea_overlap_per_session" }],
 };
 
 const INDEXES: Record<string, IndexDescription[]> = {
@@ -33,6 +35,8 @@ const INDEXES: Record<string, IndexDescription[]> = {
     { key: { expiresAt: 1 }, expireAfterSeconds: 0 },
   ],
   loginAttempts: [{ key: { username: 1 }, unique: true }],
+  // Private About-me notes (T4), one per user.
+  aboutMe: [{ key: { userId: 1 }, unique: true }],
 
   // Sessions (spec §7.4)
   sessions: [

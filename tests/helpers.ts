@@ -60,11 +60,13 @@ export async function removeCouples(db: Db, codes: string[]) {
   const users = await db.collection("users").find({ coupleId: { $in: coupleIds } }).toArray();
   const userIds = users.map((u) => u._id);
   const sessionIds = (await db.collection("sessions").find({ coupleId: { $in: coupleIds } }).toArray()).map((x) => x._id);
-  for (const c of ["privateEntries", "privateSummaries", "sharedViews", "optionSets", "plans", "events", "surveys"]) {
+  for (const c of ["privateEntries", "privateSummaries", "sharedViews", "optionSets", "plans", "ideaOverlaps", "events", "surveys"]) {
     await db.collection(c).deleteMany({ sessionId: { $in: sessionIds } });
   }
   await db.collection("sessions").deleteMany({ coupleId: { $in: coupleIds } });
+  await db.collection("events").deleteMany({ coupleCode: { $in: codes } }); // events without a session (settings, login)
   await db.collection("authSessions").deleteMany({ userId: { $in: userIds } });
+  await db.collection("aboutMe").deleteMany({ userId: { $in: userIds } });
   await db.collection("presence").deleteMany({ _id: { $in: userIds } });
   await db.collection("loginAttempts").deleteMany({ username: { $in: users.map((u) => u.username) } });
   await db.collection("users").deleteMany({ coupleId: { $in: coupleIds } });

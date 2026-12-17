@@ -7,17 +7,18 @@ import type { ObjectId } from "mongodb";
 import { getCollection } from "@/lib/db";
 import type { Role } from "@/lib/auth";
 import { MongoServerError } from "mongodb";
-import type { InsightsOut, OptionOut, OwnSummaryOut, SuggestionOut } from "@/lib/llm/schemas";
+import type { InsightsOut, OptionOut, OverlapOut, OwnSummaryOut, SuggestionOut } from "@/lib/llm/schemas";
 
 const PURGE_MS = 24 * 60 * 60_000;
 const purgeAfter = () => new Date(Date.now() + PURGE_MS);
 
 export type Question = { text: string; replies: string[] };
 
-/** kind: side | clarify_questions (the AI's questions, shown only to the side's author)
+/** kind: side | ideas (plan-together mode) | clarify_questions (the AI's questions, shown only to the side's author)
  *  | clarify_answer (null text = skipped) | explain ("Explain to the AI" correction). */
 type EntryBody =
   | { kind: "side"; text: string; inputMode: "typed" | "voice" }
+  | { kind: "ideas"; text: string; inputMode: "typed" | "voice" }
   | { kind: "clarify_questions"; questions: Question[] }
   | { kind: "clarify_answer"; index: number; text: string | null }
   | { kind: "explain"; text: string; reasons: string[] };
@@ -49,6 +50,15 @@ export interface OptionSetDoc {
   forB?: OptionOut[]; // B's, when B's settings differ (DR8)
   suggestion?: SuggestionOut;
   suggestionForB?: SuggestionOut;
+  createdAt: Date;
+  purgeAfter: Date;
+}
+
+/** Plan-together mode (screen 22): where both idea lists meet, in the AI's words (shared). */
+export interface IdeaOverlapDoc {
+  sessionId: ObjectId;
+  overlap: OverlapOut; // A's output language / tone
+  forB?: OverlapOut; // B's, when B's settings differ (DR8)
   createdAt: Date;
   purgeAfter: Date;
 }
@@ -91,7 +101,7 @@ export async function myQuestions(sessionId: ObjectId, authorId: ObjectId): Prom
 
 /** Every private text this author wrote in the session (for the §8.2 overlap check). */
 export async function myPrivateTexts(sessionId: ObjectId, authorId: ObjectId): Promise<string[]> {
-  const list = await (await entries()).find({ sessionId, authorId, kind: { $in: ["side", "clarify_answer", "explain"] } }).toArray();
+  const list = await (await entries()).find({ sessionId, authorId, kind: { $in: ["side", "ideas", "clarify_answer", "explain"] } }).toArray();
   return list.flatMap((e) => ("text" in e && e.text ? [e.text] : []));
 }
 
@@ -217,12 +227,13 @@ export async function readOptions(sessionId: ObjectId, role: Role) {
 
 const plans = () => getCollection<PlanDoc>("plans");
 
-/** Creates the empty plan when planning starts (no-op if it exists). */
-export async function startPlan(sessionId: ObjectId) {
+/** Creates the plan when planning starts (no-op if it exists): empty, or the AI's
+ *  starting point when the couple chose "Use this as our plan" (screen 22). */
+export async function startPlan(sessionId: ObjectId, text = "") {
   try {
     await (await plans()).updateOne(
       { sessionId },
-      { $setOnInsert: { sessionId, text: "", rev: 0, updatedAt: new Date(), purgeAfter: purgeAfter() } },
+      { $setOnInsert: { sessionId, text, rev: 0, updatedAt: new Date(), purgeAfter: purgeAfter() } },
       { upsert: true },
     );
   } catch (err) {
@@ -243,13 +254,37 @@ export async function writePlan(sessionId: ObjectId, rev: number, text: string, 
   return res.modifiedCount ? rev + 1 : null;
 }
 
+// ---------- Plan-together mode (M10) ----------
+
+const overlaps = () => getCollection<IdeaOverlapDoc>("ideaOverlaps");
+
+/** Both partners' idea lists, for the plan_overlap step only (runs after both shared). */
+export async function bothIdeas(sessionId: ObjectId, a: ObjectId, b: ObjectId) {
+  const last = async (authorId: ObjectId) => (await myEntries(sessionId, authorId, "ideas")).at(-1)?.text ?? "";
+  return { A: await last(a), B: await last(b) };
+}
+
+export async function putIdeaOverlap(sessionId: ObjectId, forA: OverlapOut, forB?: OverlapOut) {
+  await (await overlaps()).replaceOne(
+    { sessionId },
+    { sessionId, overlap: forA, ...(forB && { forB }), createdAt: new Date(), purgeAfter: purgeAfter() },
+    { upsert: true },
+  );
+}
+
+/** Where the ideas meet, as `role` reads it (their own output language, DR8). */
+export async function readIdeaOverlap(sessionId: ObjectId, role: Role): Promise<OverlapOut | null> {
+  const o = await (await overlaps()).findOne({ sessionId });
+  return o ? (role === "B" && o.forB) || o.overlap : null;
+}
+
 // ---------- Safety check input (M8) ----------
 
 /** This author's texts not yet safety-checked (side, answers, corrections), oldest first,
  *  and the time of the newest one (the next check starts after it). */
 export async function uncheckedTexts(sessionId: ObjectId, authorId: ObjectId, after?: Date) {
   const list = await (await entries())
-    .find({ sessionId, authorId, kind: { $in: ["side", "clarify_answer", "explain"] }, ...(after && { createdAt: { $gt: after } }) })
+    .find({ sessionId, authorId, kind: { $in: ["side", "ideas", "clarify_answer", "explain"] }, ...(after && { createdAt: { $gt: after } }) })
     .sort({ createdAt: 1 })
     .toArray();
   return {
@@ -271,15 +306,17 @@ export async function purgeSession(sessionId: ObjectId, keepShared = false) {
   ]);
   if (keepShared) {
     await (await shared()).updateMany({ sessionId }, { $unset: { purgeAfter: "" } });
+    await (await overlaps()).updateMany({ sessionId }, { $unset: { purgeAfter: "" } });
     await (await plans()).updateMany({ sessionId }, { $unset: { purgeAfter: "" } });
   } else {
     await deleteSharedContent(sessionId);
   }
 }
 
-/** The shared view and the plan (a saved session's content). */
+/** The shared view (or, in plan-together mode, where the ideas meet) and the plan. */
 export async function deleteSharedContent(sessionId: ObjectId) {
   await (await shared()).deleteMany({ sessionId });
+  await (await overlaps()).deleteMany({ sessionId });
   await (await plans()).deleteMany({ sessionId });
 }
 
@@ -296,13 +333,18 @@ const MEMORY_MAX = 1500;
 /** A remembered session as background for the AI: its two confirmed summaries and the
  *  plan. Only shared content (both saw it, both chose to remember it); never private entries. */
 export async function rememberedText(sessionId: ObjectId, names: { A: string; B: string }, when: Date): Promise<string | null> {
-  const [v, plan] = await Promise.all([(await shared()).findOne({ sessionId }), (await plans()).findOne({ sessionId })]);
-  if (!v) return null;
+  const [v, o, plan] = await Promise.all([
+    (await shared()).findOne({ sessionId }),
+    (await overlaps()).findOne({ sessionId }),
+    (await plans()).findOne({ sessionId }),
+  ]);
+  if (!v && !o) return null;
   const date = when.toISOString().slice(0, 10);
   const text = [
     `Session of ${date}.`,
-    `${names.A}'s confirmed summary: ${v.confirmedSummaries.A}`,
-    `${names.B}'s confirmed summary: ${v.confirmedSummaries.B}`,
+    ...(v
+      ? [`${names.A}'s confirmed summary: ${v.confirmedSummaries.A}`, `${names.B}'s confirmed summary: ${v.confirmedSummaries.B}`]
+      : [`A plan they made together. Ideas they both had: ${o!.overlap.overlaps.join("; ") || "none"}.`]),
     plan?.text.trim() ? `Their plan: ${plan.text.trim()}` : "They didn't write a plan.",
   ].join("\n");
   return text.slice(0, MEMORY_MAX);

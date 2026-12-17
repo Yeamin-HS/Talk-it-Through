@@ -2,8 +2,9 @@
 // Server-only. No "@/" imports, so the fixture script and tests can load it.
 //
 //  - LLM_MOCK (default true): canned JSON after 600 ms, no network, no quota used.
-//  - Routing: entry_check → GEMINI_CHECK_MODEL, everything else → GEMINI_MODEL;
-//    then GEMINI_FALLBACK_MODEL.
+//  - Routing: entry_check → GEMINI_CHECK_MODEL, transcribe → GEMINI_TRANSCRIBE_MODEL,
+//    everything else → GEMINI_MODEL; then GEMINI_FALLBACK_MODEL.
+//  - The transcribe model has its own quota (§9.1): LLM_TRANSCRIBE_DAILY_BUDGET / LLM_TRANSCRIBE_RPM.
 //  - Daily budget per model (llmUsage): at LLM_DAILY_BUDGET, skip to the fallback.
 //  - Pacing: at most LLM_RPM calls per minute per model (llmPace, shared by all instances).
 //  - 429 / 5xx / network: retry after 2 s, 5 s, 10 s (or the error's retryDelay),
@@ -32,11 +33,17 @@ function env(key: string): string {
 const num = (key: string, dflt: number) => (Number.isFinite(Number(env(key))) && env(key) ? Number(env(key)) : dflt);
 
 export const isMock = () => env("LLM_MOCK") !== "false";
-const dailyBudget = () => num("LLM_DAILY_BUDGET", 18);
-const perMinute = () => num("LLM_RPM", 4);
+const isTranscribeModel = (model: string) => !!model && model === env("GEMINI_TRANSCRIBE_MODEL") && model !== env("GEMINI_MODEL");
+const dailyBudget = (model = "") => (isTranscribeModel(model) ? num("LLM_TRANSCRIBE_DAILY_BUDGET", 280) : num("LLM_DAILY_BUDGET", 18));
+const perMinute = (model = "") => (isTranscribeModel(model) ? num("LLM_TRANSCRIBE_RPM", 20) : num("LLM_RPM", 4));
 
 export function modelsFor(step: Step): string[] {
-  const main = step === "entry_check" ? env("GEMINI_CHECK_MODEL") || env("GEMINI_MODEL") : env("GEMINI_MODEL");
+  const main =
+    step === "entry_check"
+      ? env("GEMINI_CHECK_MODEL") || env("GEMINI_MODEL")
+      : step === "transcribe"
+        ? env("GEMINI_TRANSCRIBE_MODEL") || env("GEMINI_MODEL")
+        : env("GEMINI_MODEL");
   return [...new Set([main, env("GEMINI_FALLBACK_MODEL")].filter(Boolean))];
 }
 
@@ -72,15 +79,19 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 let client: GoogleGenAI | undefined;
 
-const geminiTransport: Transport = async ({ step, model, prompt }) => {
+const geminiTransport: Transport = async ({ step, model, prompt, input }) => {
   client ??= new GoogleGenAI({
     apiKey: env("GEMINI_API_KEY"),
     httpOptions: { timeout: 60_000, retryOptions: { attempts: 1 } }, // retries are ours (above)
   });
   try {
+    // A voice note goes inline with the instruction; it is never stored (§8.6).
+    const audio = step === "transcribe" ? (input as { audio: string; mimeType: string }) : null;
     const res = await client.models.generateContent({
       model,
-      contents: prompt.user,
+      contents: audio
+        ? [{ role: "user", parts: [{ inlineData: { mimeType: audio.mimeType, data: audio.audio } }, { text: prompt.user }] }]
+        : prompt.user,
       config: {
         systemInstruction: prompt.system,
         responseMimeType: "application/json",
@@ -169,7 +180,7 @@ export async function assistantResting(): Promise<Date | null> {
   const models = modelsFor("clarify");
   if (!models.length) return null;
   const used = await Promise.all(models.map(usedToday));
-  return used.every((n) => n >= dailyBudget()) ? nextReset() : null;
+  return used.every((n, k) => n >= dailyBudget(models[k])) ? nextReset() : null;
 }
 
 async function countUse(model: string) {
@@ -190,7 +201,7 @@ async function reserveSlot(model: string): Promise<number> {
       {
         $set: {
           calls: {
-            $cond: [{ $lt: [{ $size: "$calls" }, perMinute()] }, { $concatArrays: ["$calls", [{ $literal: { at: now, id } }]] }, "$calls"],
+            $cond: [{ $lt: [{ $size: "$calls" }, perMinute(model)] }, { $concatArrays: ["$calls", [{ $literal: { at: now, id } }]] }, "$calls"],
           },
         },
       },
@@ -241,7 +252,7 @@ export async function callLLM<S extends Step>(step: S, input: Inputs[S], ctx: Ev
   const errors: string[] = []; // raw error bodies of failed attempts (never content), for the log
 
   for (const [mi, model] of models.entries()) {
-    if (!mock && (await usedToday(model)) >= dailyBudget()) {
+    if (!mock && (await usedToday(model)) >= dailyBudget(model)) {
       await logEvent("llm_budget_skip", ctx, { step, model });
       lastError = "daily budget spent";
       continue;

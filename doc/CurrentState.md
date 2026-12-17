@@ -9,7 +9,7 @@
 
 ## 🟨 Now
 
-Nothing in progress. **M8 and M9 are done**, including the wrap-up work left over on 2026-12-17: the micro-survey (17) after Finish, and "Remember for next time" now actually used. A session runs from check-in to the survey. It can be stopped safely, and nothing is kept unless both partners choose it (in mock mode). **M10 is next.** UI follows `design/DESIGN.md` + `design/screens/` (see "Design" below).
+Nothing in progress. **M10 is done**: plan-together mode (22), voice input ("Hold to speak"), About-me notes and the full Settings page (21). All three of the course's user tasks (§1) now run end to end (in mock mode). **M11 is next.** UI follows `design/DESIGN.md` + `design/screens/` (see "Design" below).
 
 ## ✅ Done
 
@@ -24,7 +24,8 @@ Nothing in progress. **M8 and M9 are done**, including the wrap-up work left ove
 | M6 | Core loop: tell, clarify, own summary, shared view | 2026-12-17 | See below |
 | M7 | Options, recommendation, couple plan | 2026-12-17 | See below |
 | M8 | Calm and safety: heat check, safety stop, help | 2026-12-17 | See below |
-| M9 | Wrap-up: save, forget, delete, purge | 2026-12-17 | See below |
+| M9 | Wrap-up: save, forget, delete, purge | 2026-12-17 | See below (survey and memory: 2026-12-18) |
+| M10 | Voice, plan-together mode, About-me notes, settings | 2026-12-18 | See below |
 
 **M1 details**
 - Next.js 16 (App Router, TypeScript) + Tailwind 4, set up by hand (no create-next-app)
@@ -93,6 +94,21 @@ Nothing in progress. **M8 and M9 are done**, including the wrap-up work left ove
 - M04: "Help me word this gently" (AI note draft) is left out until M5. Topic icons are Figma glyphs drawn as CSS masks (`MaskIcon`) so they turn teal when selected and grey otherwise; Figma exported them in one colour only.
 - The two-circle "pair" (M05) is drawn in code with the export's geometry, so it works whichever partner starts.
 - M06's "Nusrat's phone" label is a prototype annotation; Home shows the greeting there. Cancelled notes ("can't join right now", "invite has closed") and the "You're both here" placeholder have no Figma frame yet.
+
+**M10 screens (2026-12-18): differences from the design**
+- 08: "Hold to speak" works as in the design.
+  - While held, it reads "Listening… 0:03 · let go to stop" (teal); while the note is written down, "Writing it down…".
+  - Problems (microphone blocked, too short, short break) show as an Info note.
+  - In plan-together mode the same screen asks for "Your ideas" (one per line), and "Help me put this into words" is hidden.
+- 21:
+  - Saved per control (About me 0.8 s after typing stops), with a small "Saved." line.
+  - The tone preview changes with both tone and language (6 fixed samples).
+  - The web page has the X close button as in W21; mobile has the back button.
+- 22:
+  - It stays in the session layout (session bar and rails), because Pause, Leave and Help are always visible (spec §7.3). The design shows a plain page with a back button.
+  - An AI note says the lists are "in the AI's own words".
+  - The stepper and session bar show 4 steps in plan-together mode: Check-in, Your ideas, Where ideas meet, Your plan.
+- Wrap-up (16): "Remember for next time" is greyed out until both partners turn on "Remember past sessions" in Settings. It then says so.
 
 **M8 and M9 screens (2026-12-17): differences from the design**
 - 19 (safety stop, the writer only):
@@ -357,15 +373,58 @@ Nothing in progress. **M8 and M9 are done**, including the wrap-up work left ove
 - ✅ `privacy.test.ts` 3/3: it now runs through wrap-up, a joint save and A's survey. No private marker, and neither A's survey comment nor answers, reaches B. Nothing private is kept in the saved content.
 - ✅ `llm.test.ts` 12/12: the memory reaches the shared prompts only when given.
 - ✅ `waiting.test.ts`: the partner's view now also has the wrap-up choices (yes/no flags plus `saveChoice`, one of 3 values).
-- ✅ `npm test` 85/85; `tsc` and `next build` pass.
+- ✅ `npm test` 88/88 (with the survey and memory, 2026-12-18); `tsc` and `next build` pass.
 - ✅ Screen 16 (with a partner notice), the "You're done" state, the saved session and Home's saved list were rendered at 390 and 1280, and compared with M16/W16. Screen 17 was compared with M17/W17, and the memory note was checked on screen 13.
+
+**M10 details**
+- **Plan-together mode** (topic "plan", spec §7.3), the same skeleton, lighter:
+  - check_in → telling (each partner lists ideas privately, kind `ideas`, safety-checked like a side) → **one** `plan_overlap` call → shared_review shows screen 22 → planning (15) → wrap-up.
+  - No clarifying, own summaries or "This is fair". Machine: `telling → shared_review` is allowed only in plan mode, and `shared_review → planning / wrap_up` needs no fair gate there.
+  - Either partner taps "Use this as our plan" (the plan starts from the suggestion, choice `suggested`) or "Write our own instead" (T3). The other sees who.
+  - `plan_overlap` returns a title, what both listed, what only one listed (with who), and a starting plan, per person (DR8). The §8.2 check regenerates it, then drops any item that still repeats a list word for word.
+  - Stored in `ideaOverlaps` (shared, 24 h TTL, kept on a joint save, used as memory).
+  - A plan-together session costs 3 AI calls (2 checks + 1).
+- **Voice** (DR4, DR8, §8.6):
+  - `VoiceButton` records only while held (pointer capture, Space/Enter too), at most 60 s, and turns the microphone off on release or unmount.
+  - `POST /api/session/[id]/transcribe` takes the raw `audio/*` body (≤ 2 MB), only for my own draft while I'm still writing. It calls `transcribe` with the audio inline and returns `{ text }`, which is appended to my draft. **The audio is never stored or logged**, and the buffer is zeroed after.
+  - Logged as `voice_transcribed { bytes, empty }`. `submit_side` takes `inputMode` (`voice` if any of it was spoken), stored on the entry and logged as `side_submitted { inputMode, kind }`.
+  - Provider: `transcribe` → `GEMINI_TRANSCRIBE_MODEL`, then the fallback, with its own budget and pacing (`LLM_TRANSCRIBE_DAILY_BUDGET` 280, `LLM_TRANSCRIBE_RPM` 20; in `.env.example`).
+- **Settings** (screen 21): `PATCH /api/settings` (zod, strict) for `outputLanguage`, `tone`, `notifications`, `rememberPast` and `aboutMe`.
+  - About-me notes go in `aboutMe` (one per user, unique index applied on Atlas). Empty deletes them. They are read only for that user's own summary (T4).
+  - Logged as `settings_changed { field, value }`. For About-me only "set" / "cleared" is logged, never the text.
+- **"Remember past sessions"** (T5, G17): off by default, and memory is used only when **both** have it on.
+  - "Remember for next time" at wrap-up is refused (409) and greyed out until then (`view.canRemember`).
+  - Turning it off stops the use of remembered sessions, but keeps the saves.
+- **Notifications:** the setting defaults to Low and is stored. The app sends no push notifications at all, so there is nothing to switch off yet.
+
+**M10 checks**
+- ✅ `npm run test:plan` 6/6:
+  - ideas → screen 22 with no summary steps (calls: 2 × entry_check + 1 × plan_overlap), and each raw list never reaches the other partner.
+  - "Use this as our plan" by either partner (the plan starts from it, and the other is told), then planning, wrap-up and a joint save (ideaOverlaps and plan kept, lists deleted).
+  - "Write our own instead", and nothing kept without a save.
+  - gates (no options in plan mode, and the suggestion only in plan mode).
+  - a cue in an idea list stops the session.
+  - another couple gets 404.
+- ✅ `npm run test:voice` 4/4:
+  - transcription returns text, and nothing is stored. The audio and its base64 are in no collection, and the partner sees nothing.
+  - voice vs typed input is stored and logged.
+  - 415 / 400 / 413 / 409 (after sharing) / 404 (another couple) / 401.
+  - a 503 short break, then it recovers.
+- ✅ `npm run test:settings` 3/3:
+  - each setting is saved for that user only, and invalid input is refused.
+  - About-me notes: only the writer sees them, they are not in events, and clearing deletes them.
+  - "Remember past sessions" needs both: remember is refused with one, then a remembered session is used by the next `plan_overlap`; one turning it off stops it and the save stays.
+- ✅ `llm.test.ts` 13/13 (transcribe routing and its own budget); `machine.test.ts` 16/16 (plan-together transitions and 4 steps); `privacy.test.ts` now also checks that A's About-me note never reaches B.
+- ✅ Hold to speak in headless Chrome with a fake microphone: "Listening… 0:01" while held; on release the server got the recording (14.6 KB) and the text landed in the draft.
+- ✅ Screens 08, 08 (ideas), 21 and 22 were rendered at 390 and 1280, and compared with M08, M21/W21 and M22/W22.
+- ✅ `npm test`: 102/103 in the full run. The one failure was stale test data: settings events from an earlier run, which have no `sessionId`, so cleanup missed them. `tests/helpers.ts` now also removes events by couple code, and `test:settings` then passed 3/3 twice in a row. `tsc` and `next build` pass.
 
 ## ⏭️ Next
 
-**M10: Voice, plan-together mode, About-me notes, settings page** (screens 21, 22)
-- Voice input (`transcribe`, mic only while active, audio discarded; §8.6), plan-together mode (`plan_overlap`, screen 22), About-me notes (never quoted, T4), and the full Settings page (language, tone, notifications, "Remember past sessions").
-- The Settings "Remember past sessions" toggle (G17): decide with the team whether turning it off also stops the use of sessions already remembered.
-- Still open: fixture batch 2 (including options for DR3, and `entry_check` on real calls) and the team's review of batch 1.
+**M11: Research logging and CSV export**
+- Events everywhere (§11): many are already logged (LLM, safety, heat, wrap-up choices, survey, settings, voice, memory). Add the rest: login and failed login, waiting-room time-to-join, every state transition, clarify answered or skipped, accept/edit/explain counts, Something's missing, This is fair, options and suggestion unlocked, plan agreed, pause / leave / resume / offline.
+- `GET /api/admin/export?token=…` (`ADMIN_EXPORT_TOKEN`, empty in `.env.local`): events and surveys as CSV, by couple code and role, never touching content collections. `safety_stop` with no reason.
+- Still open: fixture batch 2 (options for DR3, `entry_check`, `plan_overlap` and `transcribe` on real calls) and the team's review of batch 1. Try voice on a real Android phone (DR4).
 
 ## 📋 All milestones
 
@@ -380,8 +439,8 @@ Nothing in progress. **M8 and M9 are done**, including the wrap-up work left ove
 | M7 | Options, recommendation, couple plan | ✅ done |
 | M8 | Calm and safety: heat check, safety stop, help | ✅ done |
 | M9 | Wrap-up: save, forget, delete, purge | ✅ done |
-| M10 | Voice, plan-together mode, About-me notes | ⬜ todo (next) |
-| M11 | Research logging, CSV export (the micro-survey was done in M9) | ⬜ todo |
+| M10 | Voice, plan-together mode, About-me notes | ✅ done |
+| M11 | Research logging, CSV export (the micro-survey was done in M9) | ⬜ todo (next) |
 | M12 | Polish and pilot checklist | ⬜ todo |
 
 Legend: ⬜ todo · 🟨 in progress · ✅ done · ⛔ blocked
@@ -407,7 +466,9 @@ Legend: ⬜ todo · 🟨 in progress · ✅ done · ⛔ blocked
   - The keyword screen is used only when the AI check can't run, and on own edits and plan edits. Its terms are broad, so it may stop a session on a false positive.
   - A safety stop deletes the session's content at once.
   - **Verify the help directory (D5)**: 999, 109, and the Kaan Pete Roi link (kaanpeteroi.org).
-- Memory is used only in the shared steps (shared view, options, suggestion), and only the latest remembered session. The team may want it elsewhere too.
+- Memory is used only in the shared steps (shared view, options, suggestion, where ideas meet), and only the latest remembered session. It also needs "Remember past sessions" on for both. The team may want it elsewhere too.
+- **Plan-together mode shows both partners a paraphrase of each one's ideas**, including "only one of you listed X (Rafi)", as screen 22 intends. The idea screen says so before sharing. Confirm with the team that this fits §8.1.
+- **Voice must be tried on a real Android phone** (DR4). The microphone needs HTTPS (fine on Vercel; on a LAN IP over http, Chrome blocks it).
 
 - `ADMIN_EXPORT_TOKEN` (needed for M11) is empty in `.env.local`.
 - Consent and privacy wording (EN + BN) on `/consent` and `/login` should be reviewed by the team and matched to the paper consent form.

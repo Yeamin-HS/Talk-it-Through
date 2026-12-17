@@ -15,6 +15,8 @@ import { Options } from "@/components/session/Options";
 import { Planning } from "@/components/session/Planning";
 import { WrapUp } from "@/components/session/WrapUp";
 import { Survey } from "@/components/session/Survey";
+import { PlanTogether } from "@/components/session/PlanTogether";
+import { PLAN_STEPS } from "@/components/ui/SessionSteps";
 import Link from "next/link";
 import { SavedSession } from "@/components/session/SavedSession";
 import { HeatSuggestion, SafetyHelp, SessionStopped } from "@/components/session/SafetyScreens";
@@ -149,6 +151,7 @@ export default function SessionRoom({
         <SessionShell
           step={view.step}
           stepLabel={view.state === "planning" ? "Your plan" : view.state === "wrap_up" ? "Wrap-up" : undefined}
+          steps={view.topicType === "plan" ? PLAN_STEPS : undefined}
           partner={{ label: p.label, online: here, status: here ? "online" : "offline" }}
           onHelp={() => setSheet("help")}
           onLeave={() => setSheet("leave")}
@@ -254,7 +257,13 @@ function RightRail({ view }: { view: SessionView }) {
     : view.state === "planning" && view.me.planAgreed ? ["Agreed", "OK"]
     : view.state === "wrap_up" && view.me.done ? ["Finished", "OK"]
     : ["Here", "OK"];
-  const note: Partial<Record<SessionView["state"], React.ReactNode>> = {
+  const planMode = view.topicType === "plan";
+  const note: Partial<Record<SessionView["state"], React.ReactNode>> = planMode ? {
+    check_in: <>Your check-in answer is private. {p.label} only sees that you&apos;re done.</>,
+    telling: <>Only the AI reads your list. It shows you both where your ideas meet, in its own words.</>,
+    shared_review: <>Either of you can start from this or write your own plan. {p.label} will see who chose.</>,
+    wrap_up: <>{p.label} is told what you choose to keep or delete, never what you wrote.</>,
+  } : {
     check_in: <>Your check-in answer is private. {p.label} only sees that you&apos;re done.</>,
     telling: "Only you can see this. Your partner can't.",
     clarifying: <>Your answers are private. {p.label} only sees that you&apos;re done.</>,
@@ -324,7 +333,7 @@ function StepBody({ view, act }: { view: SessionView; act: Act }) {
     case "reviewing_own":
       return <ReviewOwn view={view} act={act} />;
     case "shared_review":
-      return <SharedReview view={view} act={act} />;
+      return view.topicType === "plan" ? <PlanTogether view={view} act={act} /> : <SharedReview view={view} act={act} />;
     case "options_shown":
     case "recommendation_shown":
       return <Options view={view} act={act} />;

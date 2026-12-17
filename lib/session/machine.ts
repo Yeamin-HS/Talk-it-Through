@@ -36,8 +36,9 @@ const PAUSE_OR_STOP = ["paused", "safety_stop"] as const;
 export const TRANSITIONS: Record<SessionState, readonly SessionState[]> = {
   waiting: ["check_in", "cancelled"],
   check_in: ["telling", ...PAUSE_OR_STOP],
-  // telling → reviewing_own when clarify returns "no questions needed" (§9.2)
-  telling: ["clarifying", "reviewing_own", ...PAUSE_OR_STOP],
+  // telling → reviewing_own when clarify returns "no questions needed" (§9.2);
+  // telling → shared_review in plan-together mode (both idea lists → where they meet, screen 22)
+  telling: ["clarifying", "reviewing_own", "shared_review", ...PAUSE_OR_STOP],
   clarifying: ["reviewing_own", ...PAUSE_OR_STOP],
   reviewing_own: ["shared_review", ...PAUSE_OR_STOP],
   // → reviewing_own: "Something's missing" (that partner only); → wrap_up: "We'll take it from here"
@@ -95,6 +96,7 @@ export interface MachineParticipant {
 
 export interface MachineSession {
   state: SessionState;
+  topicType?: TopicType; // "plan" = plan-together mode: ideas → where they meet → plan
   prevState?: SessionState;
   planSkipped?: boolean;
   wrapUpAt?: Date;
@@ -105,21 +107,25 @@ type Guard = (s: MachineSession, now: number) => string | null; // null = allowe
 
 const both = (s: MachineSession, ok: (p: MachineParticipant) => boolean) =>
   s.participants.length === 2 && s.participants.every(ok);
+export const isPlanMode = (s: { topicType?: TopicType }) => s.topicType === "plan";
 
 const GUARDS: Partial<Record<`${SessionState}>${SessionState}`, Guard>> = {
   "waiting>check_in": (s, now) =>
     both(s, (p) => !!p.joinedAt && isPresent(p.lastSeenAt, now)) ? null : "both_must_be_here",
   "check_in>telling": (s) => (both(s, (p) => !!p.checkIn) ? null : "both_must_check_in"),
-  "telling>clarifying": (s) => (both(s, (p) => !!p.submittedAt) ? null : "both_must_submit"),
-  "telling>reviewing_own": (s) => (both(s, (p) => !!p.submittedAt) ? null : "both_must_submit"),
+  "telling>clarifying": (s) => (isPlanMode(s) ? "plan_mode" : both(s, (p) => !!p.submittedAt) ? null : "both_must_submit"),
+  "telling>reviewing_own": (s) => (isPlanMode(s) ? "plan_mode" : both(s, (p) => !!p.submittedAt) ? null : "both_must_submit"),
+  "telling>shared_review": (s) => (!isPlanMode(s) ? "not_plan_mode" : both(s, (p) => !!p.submittedAt) ? null : "both_must_submit"),
   "clarifying>reviewing_own": (s) => (both(s, (p) => !!p.clarifiedAt) ? null : "both_must_answer_or_skip"),
   "reviewing_own>shared_review": (s) => (both(s, (p) => !!p.ownConfirmedAt) ? null : "both_must_confirm"),
   "shared_review>reviewing_own": (s) =>
     s.participants.some((p) => !p.ownConfirmedAt) ? null : "nobody_reopened_their_summary",
   "shared_review>options_shown": (s) =>
-    both(s, (p) => !!p.fairAt && !!p.wantsOptions) ? null : "both_must_ask_for_options",
-  "shared_review>planning": (s) => (both(s, (p) => !!p.fairAt) ? null : "both_must_find_it_fair"),
-  "shared_review>wrap_up": (s) => (both(s, (p) => !!p.fairAt) ? null : "both_must_find_it_fair"),
+    !isPlanMode(s) && both(s, (p) => !!p.fairAt && !!p.wantsOptions) ? null : "both_must_ask_for_options",
+  // Plan-together mode is lighter: there are no summaries to find fair, so either partner
+  // can take the starting point or write their own (T3).
+  "shared_review>planning": (s) => (isPlanMode(s) || both(s, (p) => !!p.fairAt) ? null : "both_must_find_it_fair"),
+  "shared_review>wrap_up": (s) => (isPlanMode(s) || both(s, (p) => !!p.fairAt) ? null : "both_must_find_it_fair"),
   "options_shown>recommendation_shown": (s) =>
     both(s, (p) => !!p.wantsSuggestion) ? null : "both_must_ask_for_a_suggestion",
   "planning>wrap_up": (s) => (s.planSkipped || both(s, (p) => !!p.planAgreedAt) ? null : "both_must_agree_or_skip"),
@@ -164,9 +170,11 @@ const STEP: Partial<Record<SessionState, number>> = {
   check_in: 1, telling: 2, clarifying: 3, reviewing_own: 4, shared_review: 5,
   options_shown: 6, recommendation_shown: 6, planning: 6, wrap_up: 6,
 };
+// Plan-together mode has 4 steps: Check-in, Your ideas, Where ideas meet, Your plan.
+const PLAN_STEP: Partial<Record<SessionState, number>> = { check_in: 1, telling: 2, shared_review: 3, planning: 4, wrap_up: 4 };
 
-export function stepOf(state: SessionState): number | null {
-  return STEP[state] ?? null;
+export function stepOf(state: SessionState, topicType?: TopicType): number | null {
+  return (topicType === "plan" ? PLAN_STEP : STEP)[state] ?? null;
 }
 
 // ---------- Other session vocabulary ----------
@@ -190,9 +198,10 @@ export const PLAN_MAX = 2000; // the couple's plan
 export const EXPLAIN_REASONS = ["too_strong", "missed_something", "wrong_feeling"] as const;
 /** One partner's choice that moves both on (T3: either may step away from the AI):
  *  "Write our own plan", "We'll take it from here", "Skip the plan". */
-export const CHOICES = ["plan", "done", "skip_plan"] as const;
+export const CHOICES = ["plan", "done", "skip_plan", "suggested"] as const; // suggested = "Use this as our plan" (screen 22)
 export type Choice = (typeof CHOICES)[number];
 
+export const INPUT_MODES = ["typed", "voice"] as const; // a side typed, or (partly) spoken (DR4, §11)
 export const HIGH_TENSION = 4; // check-in 4 (Tense) or 5 (Very tense) → offer a cool-down
 /** Wrap-up (§7.3, T5, DR6): nothing is kept unless both choose to keep it. */
 export const SAVE_CHOICES = ["none", "save", "remember"] as const;

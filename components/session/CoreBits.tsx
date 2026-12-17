@@ -141,6 +141,7 @@ const CHOICE_TEXT = {
   plan: ["You chose to write your own plan.", "chose to write your own plan."],
   done: ["You chose to take it from here.", "chose to take it from here."],
   skip_plan: ["You chose to skip the plan.", "chose to skip the plan."],
+  suggested: ["You chose to start from the suggested plan.", "chose to start from the suggested plan."],
 } as const;
 
 /** Tells both who moved them on (T3: either partner may), never just a jump. */

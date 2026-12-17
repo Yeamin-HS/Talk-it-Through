@@ -18,6 +18,8 @@ before(async () => {
   await createCouples(db, CODES);
   A = await new Device().login("c983-a");
   B = await new Device().login("c983-b");
+  // "Remember for next time" needs "Remember past sessions" on for both (screen 21, M10).
+  for (const d of [A, B]) await d.req("/api/settings", { method: "PATCH", body: JSON.stringify({ rememberPast: true }) });
 });
 after(async () => {
   await removeCouples(db, CODES);

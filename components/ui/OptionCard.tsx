@@ -11,16 +11,17 @@ type Props = {
   title: string;
   description?: string;
   icon?: IconName; // drawn as a mask: teal when selected, grey otherwise
+  disabled?: boolean;
 };
 
-export function OptionCard({ name, value, checked, onChange, title, description, icon }: Props) {
+export function OptionCard({ name, value, checked, onChange, title, description, icon, disabled }: Props) {
   return (
     <label
-      className={`flex cursor-pointer items-center gap-3.5 rounded-[14px] bg-surface ${
+      className={`flex items-center gap-3.5 rounded-[14px] bg-surface ${
         checked ? "border-2 border-a px-[15px] py-[13px]" : "border border-border px-4 py-3.5"
-      }`}
+      } ${disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}
     >
-      <input type="radio" name={name} value={value} checked={checked} onChange={onChange} className="peer sr-only" />
+      <input type="radio" name={name} value={value} checked={checked} onChange={onChange} disabled={disabled} className="peer sr-only" />
       {icon && (
         <span
           className={`flex size-10 shrink-0 items-center justify-center rounded-full ${

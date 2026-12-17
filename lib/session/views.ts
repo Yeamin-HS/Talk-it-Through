@@ -9,7 +9,8 @@ import {
 } from "./machine";
 import { rememberedSession, type SessionDoc } from "./store";
 import { aiStatus, type AiStatus } from "./ai";
-import { myQuestions, mySummary, readOptions, readPlan, readSharedView, type Question } from "./content";
+import { myQuestions, mySummary, readIdeaOverlap, readOptions, readPlan, readSharedView, type Question } from "./content";
+import { bothRememberPast } from "@/lib/settings";
 import type { OptionOut, SuggestionOut } from "@/lib/llm/schemas";
 import type { Choice } from "./machine";
 
@@ -60,6 +61,15 @@ export interface SessionView {
   saved: { remember: boolean; forgotBy: "me" | "partner" | null } | null;
   /** The saved content was deleted for both of you. */
   deletedForBoth: boolean;
+  /** Plan-together mode (screen 22): where both idea lists meet, in the AI's words and my language. */
+  ideas: {
+    title: string;
+    overlaps: string[];
+    differences: { idea: string; label: string }[];
+    suggestedPlan: string;
+  } | null;
+  /** Wrap-up: "Remember for next time" is possible only if both turned on "Remember past sessions". */
+  canRemember: boolean;
   /** T5 / G12: an earlier session you both chose to remember, which the AI may use as
    *  background in this session's shared steps. Shown to both, with a way to forget it. */
   memory: { id: string; closedAt: string } | null;
@@ -156,6 +166,9 @@ export async function buildView(s: SessionDoc, viewerId: ObjectId, { content = t
       ? await readOptions(s._id, mine.role)
       : null;
   const planDoc = content && (s.state === "planning" || s.state === "wrap_up" || savedForMe) ? await readPlan(s._id) : null;
+  const planMode = s.topicType === "plan";
+  const ov =
+    content && planMode && ((s.state === "shared_review" && s.sharedAt) || savedForMe) ? await readIdeaOverlap(s._id, mine.role) : null;
   // Memory is used by the shared steps (shared view, options, suggestion).
   const mem = content && ["reviewing_own", ...SHARED_STATES].includes(s.state) ? await rememberedSession(s.coupleId, s._id) : null;
   const labelOf = (role: Role) => (role === mine.role ? me?.label : partner?.label) ?? "";
@@ -175,7 +188,7 @@ export async function buildView(s: SessionDoc, viewerId: ObjectId, { content = t
     cancelReason: s.cancelReason ?? null,
     startedByMe: s.startedBy.equals(viewerId),
     note: s.noteToPartner ?? null,
-    step: stepOf(s.state),
+    step: stepOf(s.state, s.topicType),
     pause:
       s.state === "paused" && s.pause
         ? { byMe: s.pause.by.equals(viewerId), kind: s.pause.kind, at: s.pause.at.toISOString(), resumeTo: s.prevState ?? null }
@@ -187,6 +200,13 @@ export async function buildView(s: SessionDoc, viewerId: ObjectId, { content = t
       : null,
     deletedForBoth: !!s.deletedAt,
     memory: mem?.closedAt ? { id: mem._id.toHexString(), closedAt: mem.closedAt.toISOString() } : null,
+    ideas: ov && {
+      title: ov.title,
+      overlaps: ov.overlaps,
+      differences: ov.differences.map((d) => ({ idea: d.idea, label: labelOf(d.from) })),
+      suggestedPlan: ov.suggestedPlan,
+    },
+    canRemember: s.state === "wrap_up" && (await bothRememberPast(s.coupleId)),
     me: {
       label: me?.label ?? "",
       role: mine.role,

@@ -20,6 +20,7 @@ export interface UserSettings {
   outputLanguage: "mixed" | "english" | "bangla";
   tone: "friend" | "advisor";
   notifications: "low" | "off";
+  rememberPast?: boolean; // "Remember past sessions" (screen 21); off by default (T5)
 }
 
 export interface CoupleDoc {

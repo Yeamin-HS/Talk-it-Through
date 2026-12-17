@@ -82,6 +82,21 @@ const MOCKS: { [S in Step]: (i: Inputs[S]) => Output<S> } = {
 
   plan_tidy: (i) => ({ tidied: tidy(i.plan) }),
 
+  plan_overlap: () => ({
+    forA: {
+      title: "Eid weekend",
+      overlaps: ["Visit Amma on day 1", "A quiet dinner, just the two of you"],
+      differences: [
+        { idea: "Cousins' get-together", from: "A" },
+        { idea: "A rest day at home", from: "B" },
+      ],
+      suggestedPlan: "Day 1 with Amma, day 2 dinner just the two of you, day 3 open for cousins or rest.",
+    },
+  }),
+
+  // No audio is listened to in mock mode: a fixed Banglish sentence.
+  transcribe: () => ({ text: "Ami chai amra eksathe plan kori, last minute e na." }),
+
   // Safety from the keyword screen; "high" heat for shouting (!!! or three words in capitals).
   entry_check: (i) => {
     const flag = screenText(i.text);
