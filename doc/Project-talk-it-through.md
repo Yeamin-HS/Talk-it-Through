@@ -18,7 +18,7 @@
 | M6 | Core loop: tell, clarify, own summary, shared view | ✅ done | 2026-12-17: **Minimum demoable prototype.** `core.test.ts` 6/6 (every gate, Something's missing, §8.2 regeneration, §9.3 break and 10-min pause) and `privacy.test.ts` 2/2; `npm test` 60/60. Screens 08–13 and 20 checked at 390 and 1280. |
 | M7 | Options, recommendation, couple plan | ✅ done | 2026-12-17: `options.test.ts` 6/6 (options and suggestion each need both taps; either partner can write a plan, take it from here or skip; the shared plan uses revisions, and any edit clears both agreements; tidy on request; another couple gets 404); privacy test extended through planning; `npm test` 66/66. Screens 13 (next step), 14 and 15 checked at 390 and 1280. |
 | M8 | Calm and safety: heat check, safety stop, help | ✅ done | 2026-12-17: `safety.test.ts` 7/7: a cue stops the session, and only the writer sees help (19). The partner sees "paused" (23), and nothing in their data names the reason. With the AI down, the keyword screen still stops the session, and nothing moves past telling unchecked. Cues in answers and own edits are caught too. A high-heat pause suggestion goes to the writer only. Home shows "resting" and Start is refused (503). The `llm.test.ts` resting test also passes. Screens 19, 23 and the heat card were checked at 390 and 1280. |
-| M9 | Wrap-up: save, forget, delete, purge | ✅ done | 2026-12-17: `wrapup.test.ts` 8/8: without a joint save every content document is deleted at close (DR6), and a full session makes 11 AI calls. Both must choose save or remember. Saved sessions keep only the shared summaries and plan, with no TTL. Delete for me and Delete for both work in wrap-up and on saved sessions, Forget this works, the partner is told of every change, and the time rules hold. `privacy.test.ts` now runs through to the close. Screen 16, the saved session and the Home list were checked at 390 and 1280. |
+| M9 | Wrap-up: save, forget, delete, purge | ✅ done | 2026-12-17: `wrapup.test.ts` 8/8: without a joint save every content document is deleted at close (DR6), and a full session makes 11 AI calls. Both must choose save or remember. Saved sessions keep only the shared summaries and plan, with no TTL. Delete for me and Delete for both work in wrap-up and on saved sessions, Forget this works, the partner is told of every change, and the time rules hold. `privacy.test.ts` now runs through to the close. Screen 16, the saved session and the Home list were checked at 390 and 1280. 2026-12-18: the rest of the wrap-up. Finish now leads to the micro-survey (17), and "Remember for next time" now feeds the next session's shared steps until either partner forgets it (T5, G12). `wrapup.test.ts` is now 10/10. |
 | M10 | Voice, plan-together mode, About-me notes | ⬜ todo | |
 | M11 | Research logging, micro-survey, CSV export | ⬜ todo | |
 | M12 | Polish and pilot checklist | ⬜ todo | |
@@ -289,6 +289,7 @@ sessions: { _id, coupleId, topicType: "disagreement"|"decision"|"plan"|"checkin"
                              submittedAt?, clarifiedAt?, ownConfirmedAt?, fairAt?, wantsOptions?,
                              wantsSuggestion?, planAgreedAt?, readyAt?, doneAt?,
                              saveChoice?: "none"|"save"|"remember", deleteBoth?, deletedAt?,   // wrap-up (M9); deletedAt = "Delete for me"
+                             surveyAt?,                     // answered or skipped the micro-survey (M9)
                              // AI progress, no content (M6):
                              questionCount?, answeredCount?, summaryAt?, rewriting?,
                              // safety (M8), never in the partner's view:
@@ -326,11 +327,15 @@ plans:        { _id, sessionId, text, rev, updatedBy?: "A"|"B", tidied?, updated
                 // agreement is participants[].planAgreedAt; an edit must name `rev` and clears both agreements
 
 // RESEARCH (no content) — §11
-events, surveys
+events
+surveys:      { _id, sessionId, coupleCode, role, skipped, answers?: { accurate, fair, understood, easy, reliable } (1–5),
+                comment?, at }       // one per partner per session; no userId; never shown to the partner; no TTL
 ```
 **`/state` returns a per-user view built by `lib/session/views.ts`, never raw documents** (§8.1). A `safety_stop` is sent to **both** partners as the state `"stopped"`; only the writer's view has `showHelp: true` (§8.7).
 
 **Ending a session (M9):** on `closed`, content is deleted unless both chose to save. A joint save keeps only `sharedViews` and `plans`, with `purgeAfter` removed; private entries, private summaries and options are always deleted. A `safety_stop` deletes all content at once. A paused session older than 24 h (the content TTL) is closed.
+
+**Memory (T5, G12; M9):** the couple's most recent session that **both** chose to remember is background for the next sessions' shared steps (`shared_view`, `options`, `recommend`): its two confirmed summaries and the plan, in a `<remembered>` tag. It is never used for a partner's own summary. It stops as soon as either partner taps Forget this or deletes it. Both partners see a note saying the AI can use it, with a link to see or forget it. Each use is logged as `memory_used` (step only).
 
 ---
 
@@ -520,7 +525,7 @@ Review by hand that the meaning is preserved, the script is mirrored and there's
 - **M8:** entry_check (heat plus safety), the pause suggestion, safety_stop and the private help directory, plus the limit-hit behaviour from §9.3.
 - **M9:** wrap-up choices, notices, delete for me or both, purge and the TTL safety net.
 - **M10:** voice input, plan-together mode, About-me notes, settings page.
-- **M11:** events everywhere, the micro-survey, the admin CSV export.
+- **M11:** events everywhere, the admin CSV export. (The micro-survey, screen 17, was built with the wrap-up in M9.)
 - **M12:** error states, notifications low by default, the anti-dependency note, a 3G throttle test, and `PILOT_CHECKLIST.md`.
 </details>
 

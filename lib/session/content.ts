@@ -288,3 +288,22 @@ export async function deleteMine(sessionId: ObjectId, authorId: ObjectId) {
   await (await entries()).deleteMany({ sessionId, authorId });
   await (await summaries()).deleteMany({ sessionId, authorId });
 }
+
+// ---------- Memory (T5, G12) ----------
+
+const MEMORY_MAX = 1500;
+
+/** A remembered session as background for the AI: its two confirmed summaries and the
+ *  plan. Only shared content (both saw it, both chose to remember it); never private entries. */
+export async function rememberedText(sessionId: ObjectId, names: { A: string; B: string }, when: Date): Promise<string | null> {
+  const [v, plan] = await Promise.all([(await shared()).findOne({ sessionId }), (await plans()).findOne({ sessionId })]);
+  if (!v) return null;
+  const date = when.toISOString().slice(0, 10);
+  const text = [
+    `Session of ${date}.`,
+    `${names.A}'s confirmed summary: ${v.confirmedSummaries.A}`,
+    `${names.B}'s confirmed summary: ${v.confirmedSummaries.B}`,
+    plan?.text.trim() ? `Their plan: ${plan.text.trim()}` : "They didn't write a plan.",
+  ].join("\n");
+  return text.slice(0, MEMORY_MAX);
+}

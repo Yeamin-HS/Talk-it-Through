@@ -21,7 +21,9 @@ import { logEvent } from "@/lib/log/events";
 import { screenText } from "@/lib/safety/keywords";
 import { ACTIVE_STATES, AI_GIVE_UP_MS, AI_RETRY_MS, isActive } from "./machine";
 import * as content from "./content";
-import { getSession, pauseSession, refresh, safetyStop, type AiBreak, type Participant, type SessionDoc } from "./store";
+import {
+  getSession, pauseSession, refresh, rememberedSession, safetyStop, type AiBreak, type Participant, type SessionDoc,
+} from "./store";
 
 const LOCK_MS = 5 * 60_000; // longer than one job with all its retries
 const MAX_JOBS_PER_RUN = 6;
@@ -282,6 +284,18 @@ const withoutOverlap = (v: InsightsOut, privates: string[]): InsightsOut => {
   return { agree: keep(v.agree), differ: keep(v.differ), misunderstandings: keep(v.misunderstandings) };
 };
 
+/** T5 / G12: the latest session both chose to remember (none once either forgot or
+ *  deleted it), as background for the shared steps. Logged without content. */
+async function memoryFor(s: SessionDoc, who: People, step: string): Promise<string | undefined> {
+  const r = await rememberedSession(s.coupleId, s._id);
+  if (!r?.closedAt) return undefined;
+  const name = (role: "A" | "B") => who.get(s.participants.find((p) => p.role === role)!.userId.toHexString())!.name;
+  const text = await content.rememberedText(r._id, { A: name("A"), B: name("B") }, r.closedAt);
+  if (!text) return undefined;
+  await logEvent("memory_used", { sessionId: s._id, coupleId: s.coupleId }, { step });
+  return text;
+}
+
 /** shared_view gets both CONFIRMED summaries only (spec §9.5). */
 async function sharedView(s: SessionDoc, who: People) {
   const a = s.participants.find((p) => p.role === "A")!;
@@ -295,6 +309,7 @@ async function sharedView(s: SessionDoc, who: People) {
     topic: s.topicType,
     a: { name: pa.name, summary: sums.A.summary, reader: pa.reader },
     b: { name: pb.name, summary: sums.B.summary, reader: pb.reader },
+    memory: await memoryFor(s, who, "shared_view"),
   };
   const ctx = { sessionId: s._id, coupleId: s.coupleId };
   // §8.2: regenerate if the shared text repeats a private entry word for word (8+ words).
@@ -321,7 +336,7 @@ async function sharedView(s: SessionDoc, who: People) {
 
 // ---------- Options and suggestion (M7): input is the shared view only (spec §9.5) ----------
 
-async function sharedInput(s: SessionDoc, who: People): Promise<SharedInput | null> {
+async function sharedInput(s: SessionDoc, who: People, step: string): Promise<SharedInput | null> {
   const v = await content.sharedViewDoc(s._id);
   if (!v) return null;
   const a = s.participants.find((p) => p.role === "A")!;
@@ -333,6 +348,7 @@ async function sharedInput(s: SessionDoc, who: People): Promise<SharedInput | nu
     a: { name: pa.name, summary: v.confirmedSummaries.A, reader: pa.reader },
     b: { name: pb.name, summary: v.confirmedSummaries.B, reader: pb.reader },
     insights: { agree: v.agree, differ: v.differ, misunderstandings: v.misunderstandings },
+    memory: await memoryFor(s, who, step),
   };
 }
 
@@ -345,7 +361,7 @@ const optionTexts = (list: OptionOut[] | undefined) => (list ?? []).flatMap((o) 
 const suggestionTexts = (x: SuggestionOut | undefined) => (x ? [x.suggestion, x.reasoning, x.caveats] : []);
 
 async function options(s: SessionDoc, who: People) {
-  const input = await sharedInput(s, who);
+  const input = await sharedInput(s, who, "options");
   if (!input) return;
   const ctx = { sessionId: s._id, coupleId: s.coupleId };
   const privates = await allPrivateTexts(s);
@@ -360,7 +376,7 @@ async function options(s: SessionDoc, who: People) {
 }
 
 async function recommend(s: SessionDoc, who: People) {
-  const input = await sharedInput(s, who);
+  const input = await sharedInput(s, who, "recommend");
   const set = await content.optionSetDoc(s._id);
   if (!input || !set) return;
   const ctx = { sessionId: s._id, coupleId: s.coupleId };

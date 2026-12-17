@@ -10,6 +10,7 @@ import {
   LlmHttpError, LlmUnavailable, assistantResting, callLLM, quotaDay, setTransportForTests, type Transport,
 } from "../lib/llm/provider.ts";
 import { SCHEMAS, STEPS } from "../lib/llm/schemas.ts";
+import { buildPrompt } from "../lib/llm/prompts/index.ts";
 import { mockOutput } from "../lib/llm/mocks.ts";
 import { overlapsPrivate } from "../lib/llm/overlap.ts";
 import { screenText } from "../lib/safety/keywords.ts";
@@ -147,6 +148,18 @@ test("§9.3.5: the assistant rests only when both models' budgets are spent, unt
   assert.ok(ms > 0 && ms <= 24 * 3_600_000, "resets within a day");
   assert.equal(until.getUTCHours(), 8);
   assert.equal(until.getUTCMinutes(), 0);
+});
+
+test("memory (T5): a remembered session reaches the shared prompts only when given", () => {
+  const people = { a: { name: "Rafi", summary: "I want x.", reader }, b: { name: "Nusrat", summary: "I want y.", reader } };
+  const without = buildPrompt("shared_view", { topic: "disagreement", ...people });
+  assert.ok(!without.user.includes("<remembered>") && !without.system.includes("remembered"));
+  const withMem = buildPrompt("shared_view", { topic: "disagreement", ...people, memory: "Their plan: visit Ammu first." });
+  assert.ok(withMem.user.includes("<remembered>\nTheir plan: visit Ammu first.\n</remembered>"));
+  assert.ok(withMem.system.includes("Use it only as background"));
+  const insights = { agree: [], differ: [], misunderstandings: [] };
+  const opts = buildPrompt("options", { topic: "decision", ...people, insights, memory: "M" });
+  assert.ok(opts.user.includes("<remembered>") && opts.system.includes("background"));
 });
 
 test("pacing: a full minute waits for the oldest slot to free up", async () => {

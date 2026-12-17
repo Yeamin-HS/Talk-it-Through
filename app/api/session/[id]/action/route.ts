@@ -7,7 +7,7 @@ import { loadSession, json } from "@/lib/session/route";
 import {
   acceptSummary, agreePlan, answerQuestion, cancel, checkIn, choose, deleteForBoth, deleteForMe, editPlan, editSummary,
   explainSummary, finish, forget, heatDismiss, heatPause, leave, markFair, pause, ready, refresh, reopenSummary,
-  setSaveChoice, somethingMissing, submitSide, wantOptions, wantSuggestion, type ActionResult, type CancelResult,
+  answerSurvey, setSaveChoice, somethingMissing, SURVEY_COMMENT_MAX, submitSide, wantOptions, wantSuggestion, type ActionResult, type CancelResult,
   type SessionDoc,
 } from "@/lib/session/store";
 import { buildView } from "@/lib/session/views";
@@ -30,6 +30,7 @@ export const dynamic = "force-dynamic";
 //   active, after a high-heat entry (writer only): heat_pause | heat_dismiss
 //   wrap_up: save_choice { choice } | delete_me | delete_both | finish
 //   closed and saved: delete_me | delete_both | forget
+//   after Finish (wrap_up or closed): survey { answers[5] 1–5, comment? } | survey_skip
 const text = (max: number) => z.string().trim().min(1).max(max);
 const Body = z.discriminatedUnion("type", [
   z.object({ type: z.literal("cancel") }),
@@ -62,6 +63,12 @@ const Body = z.discriminatedUnion("type", [
   z.object({ type: z.literal("delete_both") }),
   z.object({ type: z.literal("finish") }),
   z.object({ type: z.literal("forget") }),
+  z.object({
+    type: z.literal("survey"),
+    answers: z.array(z.number().int().min(1).max(5)).length(5),
+    comment: z.string().trim().max(SURVEY_COMMENT_MAX).optional(),
+  }),
+  z.object({ type: z.literal("survey_skip") }),
 ]);
 type Action = z.infer<typeof Body>;
 
@@ -141,6 +148,10 @@ function run(s: SessionDoc, user: UserDoc, a: Exclude<Action, { type: "put_into_
       return finish(s, id);
     case "forget":
       return forget(s, id);
+    case "survey":
+      return answerSurvey(s, id, a.answers, a.comment || undefined);
+    case "survey_skip":
+      return answerSurvey(s, id, null);
   }
 }
 

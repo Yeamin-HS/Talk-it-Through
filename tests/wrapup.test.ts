@@ -213,6 +213,61 @@ test("time rules: wrap-up closes after 10 minutes; nobody is auto-paused in wrap
   assert.deepEqual(Object.values(await counts()), [0, 0, 0, 0, 0]);
 });
 
+test("micro-survey (§11): after Finish, each partner once; the partner never sees it", async () => {
+  await toWrapUp();
+  const answers = [4, 5, 4, 5, 4];
+  assert.equal((await act(A, { type: "survey", answers })).status, 409, "Finish first");
+  let a = await actJson(A, { type: "finish" });
+  assert.equal(a.me.surveyDone, false);
+  assert.equal((await act(A, { type: "survey", answers: [4, 5, 4] })).status, 400, "five answers");
+  assert.equal((await act(A, { type: "survey", answers: [0, 5, 4, 5, 4] })).status, 400, "1–5");
+  a = await actJson(A, { type: "survey", answers, comment: "The wait felt long." });
+  assert.deepEqual([a.state, a.me.surveyDone], ["wrap_up", true]);
+  assert.equal((await act(A, { type: "survey_skip" })).status, 409, "once");
+  let b = await view(B);
+  assert.equal(b.me.surveyDone, false);
+  assert.ok(!Object.keys(b.partner).some((k) => k.includes("survey")), "nothing about A's survey in B's view");
+
+  // The close doesn't take the survey away.
+  b = await actJson(B, { type: "finish" });
+  assert.equal(b.state, "closed");
+  b = await actJson(B, { type: "survey_skip" });
+  assert.equal(b.me.surveyDone, true);
+
+  const docs = await db.collection("surveys").find({ sessionId: sid() }).sort({ role: 1 }).toArray();
+  assert.deepEqual(docs.map((d) => [d.coupleCode, d.role, d.skipped]), [["C983", "A", false], ["C983", "B", true]]);
+  assert.deepEqual(docs[0].answers, { accurate: 4, fair: 5, understood: 4, easy: 5, reliable: 4 });
+  assert.equal(docs[0].comment, "The wait felt long.");
+  assert.ok(!("userId" in docs[0]) && !("answers" in docs[1]));
+  assert.ok(await db.collection("events").findOne({ sessionId: sid(), event: "survey_submitted", role: "A" }));
+  assert.ok(await db.collection("events").findOne({ sessionId: sid(), event: "survey_skipped", role: "B" }));
+  const other = await new Device().login("c982-a");
+  assert.equal((await act(other, { type: "survey_skip" })).status, 404);
+});
+
+test("memory (T5, G12): a session both chose to remember feeds the next one's shared steps, until either forgets it", async () => {
+  await toWrapUp();
+  for (const d of [A, B]) await act(d, { type: "save_choice", choice: "remember" });
+  for (const d of [A, B]) await act(d, { type: "finish" });
+  await until(A, (v) => v.state === "closed", "closed");
+  const remembered = id;
+
+  await toWrapUp({ full: true });
+  const used = async () =>
+    (await db.collection("events").find({ sessionId: sid(), event: "memory_used" }).toArray()).map((e) => e.meta.step).sort();
+  assert.deepEqual(await used(), ["options", "recommend", "shared_view"], "used by the shared steps only");
+  assert.equal((await view(B)).memory.id, remembered, "both are told");
+  const events = JSON.stringify(await db.collection("events").find({ sessionId: sid(), event: "memory_used" }).toArray());
+  assert.ok(!events.includes("confirmed summary"), "no content in the log");
+
+  // Either partner forgets it → not used any more.
+  id = remembered;
+  await act(B, { type: "forget" });
+  await toWrapUp({ full: true });
+  assert.deepEqual(await used(), []);
+  assert.equal((await view(A)).memory, null);
+});
+
 test("input is validated; wrong states refused; another couple gets 404", async () => {
   await toWrapUp();
   assert.equal((await act(A, { type: "save_choice", choice: "forever" })).status, 400);

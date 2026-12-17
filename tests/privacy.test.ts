@@ -186,7 +186,9 @@ test("a saved session keeps only the shared summaries and plan; private words ar
   for (const c of ["privateEntries", "privateSummaries", "optionSets"]) {
     assert.equal(await db.collection(c).countDocuments({ sessionId: sid() }), 0, `${c} deleted`);
   }
-  await bothWays("closed and saved");
+  const comment = tag("asurveyzq");
+  await act(A, { type: "survey", answers: [5, 4, 3, 2, 1], comment });
+  await bothWays("closed and saved", [comment, '"accurate"']);
   const kept = JSON.stringify(await db.collection("sharedViews").find({ sessionId: sid() }).toArray());
   for (const m of [...Object.values(PRIV.A), ...Object.values(PRIV.B)]) assert.ok(!kept.includes(m), "no private words kept");
 });

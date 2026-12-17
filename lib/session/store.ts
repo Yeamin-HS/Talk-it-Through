@@ -5,7 +5,7 @@
 // resume) are applied by refresh() on every read and after every action.
 import { MongoServerError, ObjectId } from "mongodb";
 import { getCollection } from "@/lib/db";
-import type { Role, UserDoc } from "@/lib/auth";
+import { getCoupleCode, type Role, type UserDoc } from "@/lib/auth";
 import { logEvent } from "@/lib/log/events";
 import { screenText } from "@/lib/safety/keywords";
 import {
@@ -48,6 +48,7 @@ export interface Participant extends MachineParticipant {
   // Wrap-up (M9). Choices, not content: the partner is told about them (§8.4, G18).
   saveChoice?: SaveChoice;
   deletedAt?: Date; // "Delete for me"
+  surveyAt?: Date; // answered or skipped the micro-survey (the answers are in `surveys`, §11)
 }
 
 /** Shared "assistant needs a short break" state (spec §9.3). */
@@ -768,4 +769,68 @@ export async function savedSessions(coupleId: ObjectId, userId: ObjectId): Promi
     .sort({ closedAt: -1 })
     .limit(20)
     .toArray();
+}
+
+/** T5 / G12: the couple's most recent session that BOTH chose to remember, and that
+ *  nobody has forgotten or deleted. The AI may use it as background in a later session. */
+export async function rememberedSession(coupleId: ObjectId, excludeId?: ObjectId): Promise<SessionDoc | null> {
+  return (await sessions()).findOne(
+    {
+      coupleId,
+      ...(excludeId && { _id: { $ne: excludeId } }),
+      state: "closed",
+      "saved.remember": true,
+      "participants.deletedAt": { $exists: false },
+      "participants.deleteBoth": { $exists: false },
+    },
+    { sort: { closedAt: -1 } },
+  );
+}
+
+// ---------- Micro-survey (screen 17, spec §11) ----------
+
+export const SURVEY_ITEMS = ["accurate", "fair", "understood", "easy", "reliable"] as const;
+export const SURVEY_COMMENT_MAX = 500;
+
+/** One partner's answers. No relationship content: five 1–5 ratings and an optional
+ *  comment about the app. Kept for research (not purged, §8.3); never shown to the partner. */
+export interface SurveyDoc {
+  sessionId: ObjectId;
+  coupleCode: string;
+  role: Role;
+  skipped: boolean;
+  answers?: Record<(typeof SURVEY_ITEMS)[number], number>;
+  comment?: string;
+  at: Date;
+}
+
+/** After Finish, each partner answers (or skips) once, in wrap-up or after the close. */
+export async function answerSurvey(
+  s: SessionDoc,
+  userId: ObjectId,
+  answers: number[] | null, // null = Skip
+  comment?: string,
+): Promise<ActionResult> {
+  const i = idx(s, userId);
+  if (i < 0 || (s.state !== "wrap_up" && s.state !== "closed")) return { status: "not_allowed", reason: "no_survey" };
+  const p = s.participants[i];
+  if (!p.doneAt || p.surveyAt) return { status: "not_allowed", reason: p.surveyAt ? "already_answered" : "finish_first" };
+  const marked = await (await sessions()).findOneAndUpdate(
+    { _id: s._id, [`participants.${i}.doneAt`]: { $exists: true }, [`participants.${i}.surveyAt`]: { $exists: false } },
+    { $set: { [`participants.${i}.surveyAt`]: new Date() }, $inc: { version: 1 } },
+    { returnDocument: "after" },
+  );
+  if (!marked) return { status: "not_allowed", reason: "already_answered" };
+  const doc: SurveyDoc = {
+    sessionId: s._id,
+    coupleCode: await getCoupleCode(s.coupleId),
+    role: p.role,
+    skipped: !answers,
+    ...(answers && { answers: Object.fromEntries(SURVEY_ITEMS.map((k, n) => [k, answers[n]])) as SurveyDoc["answers"] }),
+    ...(answers && comment && { comment }),
+    at: new Date(),
+  };
+  await (await getCollection<SurveyDoc>("surveys")).insertOne(doc);
+  await logEvent(answers ? "survey_submitted" : "survey_skipped", ctxOf(s, userId));
+  return { status: "ok", session: await refresh(marked) };
 }

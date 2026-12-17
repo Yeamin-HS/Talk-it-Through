@@ -48,6 +48,8 @@ const INDEXES: Record<string, IndexDescription[]> = {
 
   // Research events, no content (spec §11). llmUsage / llmPace are keyed by _id (§9.2).
   events: [{ key: { sessionId: 1 } }, { key: { at: 1 } }, { key: { event: 1, at: 1 } }],
+  // Micro-survey answers (spec §11): one per partner per session; kept for research, no TTL.
+  surveys: [{ key: { sessionId: 1, role: 1 }, unique: true, name: "one_survey_per_partner" }, { key: { at: 1 } }],
 
   ...Object.fromEntries(
     CONTENT_COLLECTIONS.map((name) => [

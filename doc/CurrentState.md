@@ -3,13 +3,13 @@
 > Quick snapshot of where the prototype is. Full spec: [Project-talk-it-through.md](Project-talk-it-through.md).
 > Update this file after every milestone (together with the Status tracker in the spec).
 
-**Last updated:** 2026-12-17
+**Last updated:** 2026-12-18
 
 ---
 
 ## 🟨 Now
 
-Nothing in progress. **M8 and M9 are done.** A session now runs from check-in to its close. It can be stopped safely, and nothing is kept unless both partners choose it (in mock mode). **M10 is next.** UI follows `design/DESIGN.md` + `design/screens/` (see "Design" below).
+Nothing in progress. **M8 and M9 are done**, including the wrap-up work left over on 2026-12-17: the micro-survey (17) after Finish, and "Remember for next time" now actually used. A session runs from check-in to the survey. It can be stopped safely, and nothing is kept unless both partners choose it (in mock mode). **M10 is next.** UI follows `design/DESIGN.md` + `design/screens/` (see "Design" below).
 
 ## ✅ Done
 
@@ -110,7 +110,13 @@ Nothing in progress. **M8 and M9 are done.** A session now runs from check-in to
   - The agreed plan, or who chose to stop, is shown at the top.
   - Below the choices, a note says what the partner chose ("Nusrat chose to save… It's kept only if you choose it too").
   - Both delete buttons ask for confirmation in a sheet. "Delete for both" shows "(1 of 2)".
-  - Finish shows a "You're done" state that names who we're waiting for. The survey (17) comes in M11.
+  - Finish leads to the survey (17), then Home. Coming back to the wrap-up before the partner finishes shows a "You're done" state that names who we're waiting for.
+- 17 (micro-survey):
+  - Rendered as a plain page ("Session ended" chip on web, "Quick check" title on mobile), as in M17/W17.
+  - Submit stays disabled until all 5 statements are answered.
+  - A hint under the comment box says "Only the research team reads this."
+  - It works in wrap-up and after the close.
+- Memory note (no Figma frame): an AI-toned note ("The AI can also use your session from 17 Dec, which you both chose to remember. See or forget it") in the web right rail and at the bottom on mobile, from the summaries step to the suggestion.
 - Saved session (no Figma frame): the confirmed summaries and the plan, with Forget this, Delete for me and Delete for both (n of 2), plus notices of the partner's changes.
 - Home lists saved sessions under "Saved by both of you".
 - Home "resting": an Info note in the main card. Start, Plan together and Quick check-in are disabled.
@@ -322,10 +328,22 @@ Nothing in progress. **M8 and M9 are done.** A session now runs from check-in to
 - **Routes:** `/action` adds `save_choice`, `finish`, `delete_me`, `delete_both` and `forget`.
 - **Home:** "Saved by both of you" lists the couple's saved sessions that I haven't deleted. Each opens the saved view, and the list notes if the partner asked to delete. While in wrap-up, Home shows "Back to the wrap-up".
 - **UI:** `WrapUp` (16, replacing `WrapUpSoon`), `SavedSession`, and closed states ("Deleted for both of you", "Removed from your list", "Nothing from it was kept"). The session page keeps polling a saved session, so the partner's changes appear.
-- **"Remember for next time"** is stored and can be forgotten, but **nothing uses it yet**. Using remembered sessions in prompts belongs with the Settings "Remember past sessions" toggle (M10, G12).
+- **Micro-survey (2026-12-18, screen 17, spec §11):**
+  - After Finish, each partner answers 5 statements (1–5) plus an optional comment, or skips. This works in wrap-up and after the close.
+  - It's stored in `surveys` `{ sessionId, coupleCode, role, skipped, answers?, comment?, at }`: no userId, no TTL, one per partner (a unique index, applied on Atlas).
+  - The participant gets `surveyAt`; the view has only `me.surveyDone`, nothing about the partner's survey.
+  - Actions `survey { answers[5], comment? }` and `survey_skip`. Logged as `survey_submitted` / `survey_skipped`. Submit or Skip goes to Home.
+  - M11 still adds the CSV export.
+- **Memory (2026-12-18, T5, G12):**
+  - `rememberedSession()` finds the couple's latest session that both chose to remember and that nobody has forgotten, deleted or asked to delete.
+  - `rememberedText()` turns its two confirmed summaries and plan into background text (at most 1,500 characters). Only shared content is used, never private entries.
+  - It's passed to `shared_view`, `options` and `recommend` in a `<remembered>` tag, with a "background only, today comes first, don't quote it" rule. It is not used for own summaries.
+  - Each use is logged as `memory_used { step }`.
+  - The view's `memory { id, closedAt }` shows both partners the note with a link to the saved session, where Forget this works.
+  - The Settings "Remember past sessions" toggle (global control, G17) is still M10.
 
 **M9 checks**
-- ✅ `npm run test:wrapup` 8/8:
+- ✅ `npm run test:wrapup` 10/10:
   - DR6: without a joint save every content document is deleted, the note is gone, and Home lists nothing. A full session with options and a suggestion makes **11** AI calls.
   - one partner's choice alone keeps nothing, and the other is told.
   - both save: only the shared view and plan stay, without TTL, and both see them on Home. Delete for me ×2 removes it.
@@ -333,17 +351,20 @@ Nothing in progress. **M8 and M9 are done.** A session now runs from check-in to
   - Delete for both needs two taps, in wrap-up and on a saved session.
   - Delete for me in wrap-up deletes only my own words and blocks saving.
   - the time rules: 10-minute close, no auto-pause in wrap-up, 24 h stale pause.
+  - the survey: only after Finish, and once per partner (also after the close). Five 1–5 answers are required. It's stored with couple code and role, no userId, and nothing of it is in the partner's view. Both events are logged.
+  - memory: a session both chose to remember is used by exactly `shared_view`, `options` and `recommend` in the next session, and both views show it. After Forget this it is no longer used. The log holds no content.
   - validation, wrong states, and another couple gets 404.
-- ✅ `privacy.test.ts` 3/3: it now runs through wrap-up and a joint save. No private marker reaches the partner, and none is kept in the saved content.
+- ✅ `privacy.test.ts` 3/3: it now runs through wrap-up, a joint save and A's survey. No private marker, and neither A's survey comment nor answers, reaches B. Nothing private is kept in the saved content.
+- ✅ `llm.test.ts` 12/12: the memory reaches the shared prompts only when given.
 - ✅ `waiting.test.ts`: the partner's view now also has the wrap-up choices (yes/no flags plus `saveChoice`, one of 3 values).
 - ✅ `npm test` 85/85; `tsc` and `next build` pass.
-- ✅ Screen 16 (with a partner notice), the "You're done" state, the saved session and Home's saved list were rendered at 390 and 1280, and compared with M16/W16.
+- ✅ Screen 16 (with a partner notice), the "You're done" state, the saved session and Home's saved list were rendered at 390 and 1280, and compared with M16/W16. Screen 17 was compared with M17/W17, and the memory note was checked on screen 13.
 
 ## ⏭️ Next
 
 **M10: Voice, plan-together mode, About-me notes, settings page** (screens 21, 22)
 - Voice input (`transcribe`, mic only while active, audio discarded; §8.6), plan-together mode (`plan_overlap`, screen 22), About-me notes (never quoted, T4), and the full Settings page (language, tone, notifications, "Remember past sessions").
-- Decide with the team how remembered sessions feed into later prompts (G12); M9 only stores the choice.
+- The Settings "Remember past sessions" toggle (G17): decide with the team whether turning it off also stops the use of sessions already remembered.
 - Still open: fixture batch 2 (including options for DR3, and `entry_check` on real calls) and the team's review of batch 1.
 
 ## 📋 All milestones
@@ -360,7 +381,7 @@ Nothing in progress. **M8 and M9 are done.** A session now runs from check-in to
 | M8 | Calm and safety: heat check, safety stop, help | ✅ done |
 | M9 | Wrap-up: save, forget, delete, purge | ✅ done |
 | M10 | Voice, plan-together mode, About-me notes | ⬜ todo (next) |
-| M11 | Research logging, micro-survey, CSV export | ⬜ todo |
+| M11 | Research logging, CSV export (the micro-survey was done in M9) | ⬜ todo |
 | M12 | Polish and pilot checklist | ⬜ todo |
 
 Legend: ⬜ todo · 🟨 in progress · ✅ done · ⛔ blocked
@@ -386,7 +407,7 @@ Legend: ⬜ todo · 🟨 in progress · ✅ done · ⛔ blocked
   - The keyword screen is used only when the AI check can't run, and on own edits and plan edits. Its terms are broad, so it may stop a session on a false positive.
   - A safety stop deletes the session's content at once.
   - **Verify the help directory (D5)**: 999, 109, and the Kaan Pete Roi link (kaanpeteroi.org).
-- The micro-survey (17) after Finish comes in M11. Until then, Finish leads to "You're done", then Home.
+- Memory is used only in the shared steps (shared view, options, suggestion), and only the latest remembered session. The team may want it elsewhere too.
 
 - `ADMIN_EXPORT_TOKEN` (needed for M11) is empty in `.env.local`.
 - Consent and privacy wording (EN + BN) on `/consent` and `/login` should be reviewed by the team and matched to the paper consent form.

@@ -14,6 +14,8 @@ import { AssistantBreak, type Act, type ActOpts } from "@/components/session/Cor
 import { Options } from "@/components/session/Options";
 import { Planning } from "@/components/session/Planning";
 import { WrapUp } from "@/components/session/WrapUp";
+import { Survey } from "@/components/session/Survey";
+import Link from "next/link";
 import { SavedSession } from "@/components/session/SavedSession";
 import { HeatSuggestion, SafetyHelp, SessionStopped } from "@/components/session/SafetyScreens";
 import { ReviewOwn } from "@/components/session/ReviewOwn";
@@ -120,6 +122,20 @@ export default function SessionRoom({
         {slow && <div className="theme-dark px-4 pt-3">{slow}</div>}
         <PauseScreen view={view} act={act} onLeave={leave} />
         {sheets}
+      </>
+    );
+  }
+
+  // After Finish: the micro-survey (screen 17), each partner on their own; then Home.
+  if ((view.state === "wrap_up" || view.state === "closed") && view.me.done && !view.me.surveyDone) {
+    return (
+      <>
+        <WebHeader>
+          <Chip tone="Neutral" dot={false}>Session ended</Chip>
+        </WebHeader>
+        <main className="mx-auto flex w-full max-w-[480px] flex-1 flex-col px-4 py-6 lg:max-w-[600px] lg:px-0 lg:py-10">
+          <Survey view={view} act={act} />
+        </main>
       </>
     );
   }
@@ -259,6 +275,7 @@ function RightRail({ view }: { view: SessionView }) {
         ]}
       />
       {note[view.state] && <Note tone="Private">{note[view.state]}</Note>}
+      <MemoryNote view={view} />
       {info[view.state] && <Note tone="Info">{info[view.state]}</Note>}
     </>
   );
@@ -273,7 +290,26 @@ function ActiveBody({ view, act }: { view: SessionView; act: Act }) {
     <>
       {view.me.heatSuggested && <HeatSuggestion view={view} act={act} />}
       <StepBody view={view} act={act} />
+      <div className="lg:hidden">
+        <MemoryNote view={view} />
+      </div>
     </>
+  );
+}
+
+/** T5 / G12: say when the AI may use a session you both chose to remember, and how to forget it. */
+function MemoryNote({ view }: { view: SessionView }) {
+  if (!view.memory || view.state === "planning" || view.state === "wrap_up") return null;
+  const date = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "Asia/Dhaka" }).format(
+    new Date(view.memory.closedAt),
+  );
+  return (
+    <Note tone="AI">
+      The AI can also use your session from {date}, which you both chose to remember.{" "}
+      <Link href={`/session/${view.memory.id}`} className="font-semibold underline">
+        See or forget it
+      </Link>
+    </Note>
   );
 }
 

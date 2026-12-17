@@ -7,7 +7,7 @@ import { isOnline, isPresent } from "@/lib/presence";
 import {
   AWAY_NOTICE_MS, isActive, stepOf, type CancelReason, type PauseKind, type SaveChoice, type SessionState, type TopicType,
 } from "./machine";
-import type { SessionDoc } from "./store";
+import { rememberedSession, type SessionDoc } from "./store";
 import { aiStatus, type AiStatus } from "./ai";
 import { myQuestions, mySummary, readOptions, readPlan, readSharedView, type Question } from "./content";
 import type { OptionOut, SuggestionOut } from "@/lib/llm/schemas";
@@ -60,6 +60,9 @@ export interface SessionView {
   saved: { remember: boolean; forgotBy: "me" | "partner" | null } | null;
   /** The saved content was deleted for both of you. */
   deletedForBoth: boolean;
+  /** T5 / G12: an earlier session you both chose to remember, which the AI may use as
+   *  background in this session's shared steps. Shown to both, with a way to forget it. */
+  memory: { id: string; closedAt: string } | null;
   /** "working" / "break" while the AI has something to do; the same for both (§9.3). */
   assistant: AiStatus;
   /** My own check-in rating is mine only; the partner only sees that I checked in.
@@ -83,6 +86,8 @@ export interface SessionView {
     planAgreed: boolean;
     /** High heat in my own entry: suggest a pause (DR5). Mine only, never the partner's. */
     heatSuggested: boolean;
+    /** I answered or skipped the micro-survey (screen 17). Mine only. */
+    surveyDone: boolean;
   } & WrapUpChoices;
   partner: {
     label: string;
@@ -151,6 +156,8 @@ export async function buildView(s: SessionDoc, viewerId: ObjectId, { content = t
       ? await readOptions(s._id, mine.role)
       : null;
   const planDoc = content && (s.state === "planning" || s.state === "wrap_up" || savedForMe) ? await readPlan(s._id) : null;
+  // Memory is used by the shared steps (shared view, options, suggestion).
+  const mem = content && ["reviewing_own", ...SHARED_STATES].includes(s.state) ? await rememberedSession(s.coupleId, s._id) : null;
   const labelOf = (role: Role) => (role === mine.role ? me?.label : partner?.label) ?? "";
   const shared: SharedView | null = sv && {
     A: { label: labelOf("A"), text: sv.summaries.A, edited: sv.summaries.editedA },
@@ -179,6 +186,7 @@ export async function buildView(s: SessionDoc, viewerId: ObjectId, { content = t
       ? { remember: s.saved.remember, forgotBy: s.saved.forgotBy ? (s.saved.forgotBy.equals(viewerId) ? "me" : "partner") : null }
       : null,
     deletedForBoth: !!s.deletedAt,
+    memory: mem?.closedAt ? { id: mem._id.toHexString(), closedAt: mem.closedAt.toISOString() } : null,
     me: {
       label: me?.label ?? "",
       role: mine.role,
@@ -197,6 +205,7 @@ export async function buildView(s: SessionDoc, viewerId: ObjectId, { content = t
       wantsSuggestion: !!mine.wantsSuggestion,
       planAgreed: !!mine.planAgreedAt,
       heatSuggested: isActive(s.state) && !!mine.heatAt,
+      surveyDone: !!mine.surveyAt,
       ...choices(mine),
     },
     assistant: aiStatus(s),

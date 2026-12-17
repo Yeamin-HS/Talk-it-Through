@@ -60,7 +60,7 @@ export async function removeCouples(db: Db, codes: string[]) {
   const users = await db.collection("users").find({ coupleId: { $in: coupleIds } }).toArray();
   const userIds = users.map((u) => u._id);
   const sessionIds = (await db.collection("sessions").find({ coupleId: { $in: coupleIds } }).toArray()).map((x) => x._id);
-  for (const c of ["privateEntries", "privateSummaries", "sharedViews", "optionSets", "plans", "events"]) {
+  for (const c of ["privateEntries", "privateSummaries", "sharedViews", "optionSets", "plans", "events", "surveys"]) {
     await db.collection(c).deleteMany({ sessionId: { $in: sessionIds } });
   }
   await db.collection("sessions").deleteMany({ coupleId: { $in: coupleIds } });

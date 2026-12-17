@@ -20,6 +20,7 @@ export interface Inputs {
     topic: Topic;
     a: { name: string; summary: string; reader: Reader };
     b: { name: string; summary: string; reader: Reader };
+    memory?: string;
   };
   /** The shared view only (spec §9.5): both confirmed summaries + the insights. */
   options: SharedInput;
@@ -33,7 +34,19 @@ export type SharedInput = {
   a: { name: string; summary: string; reader: Reader };
   b: { name: string; summary: string; reader: Reader };
   insights: InsightsOut;
+  /** An earlier session BOTH chose to remember (T5, G12): its confirmed summaries and plan. */
+  memory?: string;
 };
+
+/** T5 / G12: an earlier session both partners chose to remember. Background only. */
+function memoryRule(memory?: string): string {
+  return memory
+    ? `\n- <remembered> is an earlier session that both partners chose to remember. Use it only as background (for example an earlier plan, or a pattern). Today's summaries come first. Don't quote it, and don't mention it unless it really helps.`
+    : "";
+}
+function memoryTag(memory?: string): string {
+  return memory ? `\n\n${tag("remembered", memory)}` : "";
+}
 
 /** "forA is read by A… include forB only if B's settings differ" (DR8). */
 function perPerson(i: SharedInput, what: string): string {
@@ -51,6 +64,7 @@ function sharedPicture(i: SharedInput): string {
     list("Where they agree", i.insights.agree),
     list("Where they differ", i.insights.differ),
     list("Possible misunderstandings", i.insights.misunderstandings),
+    ...(i.memory ? [tag("remembered", i.memory)] : []),
   ].join("\n\n");
 }
 
@@ -123,8 +137,8 @@ ${readerRules(i.reader)}`),
 - One short sentence per item. Speak to them as "you both", or use their names (A is ${i.a.name}, B is ${i.b.name}).
 - No verdict, no blame, no advice or options yet. Don't quote more than a few words of either summary.
 - "forA" is read by ${i.a.name}. ${readerRules(i.a.reader)}
-- ${same ? `${i.b.name} has the same settings: leave out "forB".` : `Also write "forB", the same content for ${i.b.name}. ${readerRules(i.b.reader)}`}`),
-      user: `${topicLine(i.topic)}\n\n${tag("summary_a", i.a.summary)}\n\n${tag("summary_b", i.b.summary)}`,
+- ${same ? `${i.b.name} has the same settings: leave out "forB".` : `Also write "forB", the same content for ${i.b.name}. ${readerRules(i.b.reader)}`}${memoryRule(i.memory)}`),
+      user: `${topicLine(i.topic)}\n\n${tag("summary_a", i.a.summary)}\n\n${tag("summary_b", i.b.summary)}${memoryTag(i.memory)}`,
     };
   },
 
@@ -134,7 +148,7 @@ ${readerRules(i.reader)}`),
 - The options are unranked: no "best", no order of preference, no recommendation.
 ${NO_VERDICT}
 - Use the names (A is ${i.a.name}, B is ${i.b.name}).
-${perPerson(i, "options")}`),
+${perPerson(i, "options")}${memoryRule(i.memory)}`),
     user: sharedPicture(i),
   }),
 
@@ -143,7 +157,7 @@ ${perPerson(i, "options")}`),
 - "suggestion": what you suggest, in one or two sentences. "reasoning": why, tied to what they BOTH said they need. "caveats": what to watch out for, or when another option might suit them better.
 - This is a suggestion, not a verdict: they can ignore it. It is never about who is right.
 ${NO_VERDICT}
-${perPerson(i, "suggestion")}`),
+${perPerson(i, "suggestion")}${memoryRule(i.memory)}`),
     user: `${sharedPicture(i)}\n\nThe options they saw:\n${i.options
       .map((o, n) => `${n + 1}. ${o.title}: ${o.why} (asks of ${i.a.name}: ${o.asksOfA}; asks of ${i.b.name}: ${o.asksOfB})`)
       .join("\n")}`,
