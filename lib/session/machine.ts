@@ -21,13 +21,14 @@ export const ACTIVE_STATES = [
 ] as const satisfies readonly SessionState[];
 export type ActiveState = (typeof ACTIVE_STATES)[number];
 
-export function isActive(state: SessionState): state is ActiveState {
+export function isActive(state: string): state is ActiveState {
   return (ACTIVE_STATES as readonly string[]).includes(state);
 }
 
-/** "Open" = not closed or cancelled. Only one open session per couple (§7.1). */
+/** "Open" = not ended. Only one open session per couple (§7.1). A safety stop ends
+ *  the session (T6: joint features stop), so the couple can start again another time. */
 export function isOpen(state: SessionState): boolean {
-  return state !== "closed" && state !== "cancelled";
+  return state !== "closed" && state !== "cancelled" && state !== "safety_stop";
 }
 
 const PAUSE_OR_STOP = ["paused", "safety_stop"] as const;
@@ -45,8 +46,9 @@ export const TRANSITIONS: Record<SessionState, readonly SessionState[]> = {
   recommendation_shown: ["planning", "wrap_up", ...PAUSE_OR_STOP],
   planning: ["wrap_up", ...PAUSE_OR_STOP],
   wrap_up: ["closed", ...PAUSE_OR_STOP],
-  // Resume goes back to prevState only (guard). → closed is for the end-of-session rules (M9).
-  paused: [...ACTIVE_STATES, "closed"],
+  // Resume goes back to prevState only (guard). → closed: the end-of-session rules (M9).
+  // → safety_stop: a safety check can finish while the session is paused (§8.7).
+  paused: [...ACTIVE_STATES, "closed", "safety_stop"],
   safety_stop: ["closed"],
   closed: [],
   cancelled: [],
@@ -66,6 +68,7 @@ export const WRAP_UP_TIMEOUT_MS = 10 * 60_000; // wrap_up → closed
 export const COOLDOWN_MS = 2 * 60_000; // the breathing pause timer
 export const AI_RETRY_MS = 60_000; // assistant break: try again every 60 s (§9.3)
 export const AI_GIVE_UP_MS = 10 * 60_000; // …for up to 10 minutes, then pause
+export const CONTENT_TTL_MS = 24 * 60 * 60_000; // content purgeAfter (§8.3); a session older than this can't go on
 
 export function isPresent(lastSeenAt: Date | undefined, now = Date.now()): boolean {
   return !!lastSeenAt && now - lastSeenAt.getTime() < PRESENT_MS;
@@ -87,6 +90,7 @@ export interface MachineParticipant {
   planAgreedAt?: Date;
   readyAt?: Date;
   doneAt?: Date; // finished wrap-up
+  deleteBoth?: boolean; // tapped "Delete for both" (needs both, §8.4)
 }
 
 export interface MachineSession {
@@ -120,7 +124,9 @@ const GUARDS: Partial<Record<`${SessionState}>${SessionState}`, Guard>> = {
     both(s, (p) => !!p.wantsSuggestion) ? null : "both_must_ask_for_a_suggestion",
   "planning>wrap_up": (s) => (s.planSkipped || both(s, (p) => !!p.planAgreedAt) ? null : "both_must_agree_or_skip"),
   "wrap_up>closed": (s, now) =>
-    both(s, (p) => !!p.doneAt) || (s.wrapUpAt && now - s.wrapUpAt.getTime() >= WRAP_UP_TIMEOUT_MS)
+    both(s, (p) => !!p.doneAt) ||
+    both(s, (p) => !!p.deleteBoth) ||
+    (s.wrapUpAt && now - s.wrapUpAt.getTime() >= WRAP_UP_TIMEOUT_MS)
       ? null
       : "both_must_finish",
 };
@@ -136,7 +142,8 @@ export type Check = { ok: true } | { ok: false; reason: string };
 /** Is s.state → to allowed right now? Checks the table first, then the guard. */
 export function checkTransition(s: MachineSession, to: SessionState, now = Date.now()): Check {
   if (!canTransition(s.state, to)) return { ok: false, reason: "illegal_transition" };
-  const guard = s.state === "paused" && to !== "closed" ? resumeGuard(to) : GUARDS[`${s.state}>${to}`];
+  const resuming = s.state === "paused" && to !== "closed" && to !== "safety_stop";
+  const guard = resuming ? resumeGuard(to) : GUARDS[`${s.state}>${to}`];
   const reason = guard ? guard(s, now) : null;
   return reason ? { ok: false, reason } : { ok: true };
 }
@@ -187,3 +194,6 @@ export const CHOICES = ["plan", "done", "skip_plan"] as const;
 export type Choice = (typeof CHOICES)[number];
 
 export const HIGH_TENSION = 4; // check-in 4 (Tense) or 5 (Very tense) → offer a cool-down
+/** Wrap-up (§7.3, T5, DR6): nothing is kept unless both choose to keep it. */
+export const SAVE_CHOICES = ["none", "save", "remember"] as const;
+export type SaveChoice = (typeof SAVE_CHOICES)[number];

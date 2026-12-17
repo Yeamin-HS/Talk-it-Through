@@ -4,7 +4,9 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 import { OptionCard } from "@/components/ui/OptionCard";
+import { Note } from "@/components/ui/Note";
 import { TextArea } from "@/components/ui/TextArea";
+import { restingText } from "@/components/session/resting";
 import { TOPIC_OPTIONS } from "@/components/session/topics";
 import { NOTE_MAX, type TopicType } from "@/lib/session/machine";
 
@@ -20,6 +22,7 @@ export default function NewSessionForm({
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [resting, setResting] = useState<string | null>(null);
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -34,6 +37,11 @@ export default function NewSessionForm({
       const data = await res.json().catch(() => ({}));
       // 409 = an open session already exists: go to it (§7.1).
       if ((res.ok || res.status === 409) && data.id) return router.push(`/session/${data.id}`);
+      if (res.status === 503 && data.until) {
+        setResting(data.until);
+        setBusy(false);
+        return;
+      }
     } catch {}
     setFailed(true);
     setBusy(false);
@@ -71,6 +79,13 @@ export default function NewSessionForm({
           so keep it gentle.
         </p>
       </div>
+
+      {resting && (
+        <Note tone="Info" role="alert">
+          {restingText(resting).en}
+          <span lang="bn" className="block">{restingText(resting).bn}</span>
+        </Note>
+      )}
 
       {failed && (
         <p role="alert" className="rounded-xl bg-danger-soft px-3.5 py-3 text-small text-danger">

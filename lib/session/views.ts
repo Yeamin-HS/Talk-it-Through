@@ -4,7 +4,9 @@ import type { ObjectId } from "mongodb";
 import { getCollection } from "@/lib/db";
 import type { Role, UserDoc } from "@/lib/auth";
 import { isOnline, isPresent } from "@/lib/presence";
-import { AWAY_NOTICE_MS, isActive, stepOf, type CancelReason, type PauseKind, type SessionState, type TopicType } from "./machine";
+import {
+  AWAY_NOTICE_MS, isActive, stepOf, type CancelReason, type PauseKind, type SaveChoice, type SessionState, type TopicType,
+} from "./machine";
 import type { SessionDoc } from "./store";
 import { aiStatus, type AiStatus } from "./ai";
 import { myQuestions, mySummary, readOptions, readPlan, readSharedView, type Question } from "./content";
@@ -22,13 +24,25 @@ export interface SharedView {
   misunderstandings: string[];
 }
 
+/** The state as clients see it. A safety stop is sent as "stopped" to both partners, so
+ *  the partner's device never learns that it was a safety stop (§8.7). */
+export type ViewState = Exclude<SessionState, "safety_stop"> | "stopped";
+
+/** Wrap-up choices (M9). Choices are not content: each partner is told the other's (§8.4, G18). */
+export interface WrapUpChoices {
+  saveChoice: SaveChoice;
+  deletedForMe: boolean;
+  deleteBoth: boolean;
+  done: boolean;
+}
+
 /** What the partner can see of the other's presence: no timestamps, no activity. */
 export type PartnerPresence = "offline" | "online" | "here";
 
 export interface SessionView {
   id: string;
   version: number;
-  state: SessionState;
+  state: ViewState;
   topicType: TopicType;
   createdAt: string;
   cancelReason: CancelReason | null;
@@ -39,6 +53,13 @@ export interface SessionView {
   step: number | null;
   /** While paused: who paused and why (no content), and when (for the timer). */
   pause: { byMe: boolean; kind: PauseKind; at: string; resumeTo: SessionState | null } | null;
+  /** Only for the partner whose entry stopped the session: show the help directory (screen 19). */
+  showHelp: boolean;
+  /** The session was closed: when it ended, and whether both chose to keep it. */
+  closedAt: string | null;
+  saved: { remember: boolean; forgotBy: "me" | "partner" | null } | null;
+  /** The saved content was deleted for both of you. */
+  deletedForBoth: boolean;
   /** "working" / "break" while the AI has something to do; the same for both (§9.3). */
   assistant: AiStatus;
   /** My own check-in rating is mine only; the partner only sees that I checked in.
@@ -60,7 +81,9 @@ export interface SessionView {
     wantsOptions: boolean;
     wantsSuggestion: boolean;
     planAgreed: boolean;
-  };
+    /** High heat in my own entry: suggest a pause (DR5). Mine only, never the partner's. */
+    heatSuggested: boolean;
+  } & WrapUpChoices;
   partner: {
     label: string;
     role: Role;
@@ -78,7 +101,7 @@ export interface SessionView {
     wantsOptions: boolean;
     wantsSuggestion: boolean;
     planAgreed: boolean;
-  };
+  } & WrapUpChoices;
   /** Both confirmed summaries + insights, once both confirmed (shared_review on). */
   shared: SharedView | null;
   /** Options (both asked) and the suggestion (both asked), in my language. */
@@ -119,12 +142,15 @@ export async function buildView(s: SessionDoc, viewerId: ObjectId, { content = t
   const questions =
     content && s.state === "clarifying" && (mine.questionCount ?? 0) > 0 ? await myQuestions(s._id, viewerId) : null;
   const sum = content && s.state === "reviewing_own" && mine.summaryAt ? await mySummary(s._id, viewerId) : null;
-  const sv = content && SHARED_STATES.includes(s.state) && s.sharedAt ? await readSharedView(s._id, mine.role) : null;
+  // A saved session stays readable to both, until a partner deletes it for themselves (M9).
+  const savedForMe = s.state === "closed" && !!s.saved && !mine.deletedAt;
+  const sv =
+    content && ((SHARED_STATES.includes(s.state) && s.sharedAt) || savedForMe) ? await readSharedView(s._id, mine.role) : null;
   const opts =
     content && (s.state === "options_shown" || s.state === "recommendation_shown") && s.optionsAt
       ? await readOptions(s._id, mine.role)
       : null;
-  const planDoc = content && (s.state === "planning" || s.state === "wrap_up") ? await readPlan(s._id) : null;
+  const planDoc = content && (s.state === "planning" || s.state === "wrap_up" || savedForMe) ? await readPlan(s._id) : null;
   const labelOf = (role: Role) => (role === mine.role ? me?.label : partner?.label) ?? "";
   const shared: SharedView | null = sv && {
     A: { label: labelOf("A"), text: sv.summaries.A, edited: sv.summaries.editedA },
@@ -136,7 +162,7 @@ export async function buildView(s: SessionDoc, viewerId: ObjectId, { content = t
   return {
     id: s._id.toHexString(),
     version: s.version,
-    state: s.state,
+    state: s.state === "safety_stop" ? "stopped" : s.state,
     topicType: s.topicType,
     createdAt: s.createdAt.toISOString(),
     cancelReason: s.cancelReason ?? null,
@@ -147,6 +173,12 @@ export async function buildView(s: SessionDoc, viewerId: ObjectId, { content = t
       s.state === "paused" && s.pause
         ? { byMe: s.pause.by.equals(viewerId), kind: s.pause.kind, at: s.pause.at.toISOString(), resumeTo: s.prevState ?? null }
         : null,
+    showHelp: s.state === "safety_stop" && !!s.safety?.by.equals(viewerId),
+    closedAt: s.state === "closed" && s.closedAt ? s.closedAt.toISOString() : null,
+    saved: s.state === "closed" && s.saved
+      ? { remember: s.saved.remember, forgotBy: s.saved.forgotBy ? (s.saved.forgotBy.equals(viewerId) ? "me" : "partner") : null }
+      : null,
+    deletedForBoth: !!s.deletedAt,
     me: {
       label: me?.label ?? "",
       role: mine.role,
@@ -164,6 +196,8 @@ export async function buildView(s: SessionDoc, viewerId: ObjectId, { content = t
       wantsOptions: !!mine.wantsOptions,
       wantsSuggestion: !!mine.wantsSuggestion,
       planAgreed: !!mine.planAgreedAt,
+      heatSuggested: isActive(s.state) && !!mine.heatAt,
+      ...choices(mine),
     },
     assistant: aiStatus(s),
     partner: {
@@ -183,6 +217,7 @@ export async function buildView(s: SessionDoc, viewerId: ObjectId, { content = t
       wantsOptions: !!theirs.wantsOptions,
       wantsSuggestion: !!theirs.wantsSuggestion,
       planAgreed: !!theirs.planAgreedAt,
+      ...choices(theirs),
     },
     shared,
     options: opts && { list: opts.options, suggestion: s.suggestionAt ? opts.suggestion : null },
@@ -194,4 +229,8 @@ export async function buildView(s: SessionDoc, viewerId: ObjectId, { content = t
     },
     choice: s.choice ? { byMe: s.choice.by.equals(viewerId), kind: s.choice.kind } : null,
   };
+}
+
+function choices(p: SessionDoc["participants"][number]): WrapUpChoices {
+  return { saveChoice: p.saveChoice ?? "none", deletedForMe: !!p.deletedAt, deleteBoth: !!p.deleteBoth, done: !!p.doneAt };
 }

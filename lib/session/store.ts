@@ -6,11 +6,19 @@
 import { MongoServerError, ObjectId } from "mongodb";
 import { getCollection } from "@/lib/db";
 import type { Role, UserDoc } from "@/lib/auth";
-import { addEntry, deleteSharedView, editSummaryText, readPlan, setSummaryConfirmed, startPlan, writePlan } from "./content";
+import { logEvent } from "@/lib/log/events";
+import { screenText } from "@/lib/safety/keywords";
 import {
+  addEntry, deleteMine, deleteSharedContent, deleteSharedView, editSummaryText, purgeSession, readPlan,
+  setSummaryConfirmed, startPlan, writePlan,
+} from "./content";
+import {
+  ACTIVE_STATES,
   AUTO_ADVANCE,
   AUTO_PAUSE_MS,
+  CONTENT_TTL_MS,
   HIGH_TENSION,
+  WRAP_UP_TIMEOUT_MS,
   canTransition,
   WAIT_TIMEOUT_MS,
   checkTransition,
@@ -19,6 +27,7 @@ import {
   type Choice,
   type MachineParticipant,
   type PauseKind,
+  type SaveChoice,
   type SessionState,
   type TopicType,
 } from "./machine";
@@ -32,6 +41,13 @@ export interface Participant extends MachineParticipant {
   answeredCount?: number; // questions answered or skipped
   summaryAt?: Date; // own summary ready to review
   rewriting?: boolean; // an "Explain to the AI" rewrite is pending
+  // Safety and heat (M8, §8.7). Private to this partner; never in the other's view.
+  checkDueAt?: Date; // set when an entry is submitted; entry_check clears it (lib/session/ai.ts)
+  checkedUpTo?: Date; // entries up to this time have been checked
+  heatAt?: Date; // high heat: suggest a pause to this partner only (DR5)
+  // Wrap-up (M9). Choices, not content: the partner is told about them (§8.4, G18).
+  saveChoice?: SaveChoice;
+  deletedAt?: Date; // "Delete for me"
 }
 
 /** Shared "assistant needs a short break" state (spec §9.3). */
@@ -67,6 +83,9 @@ export interface SessionDoc {
   suggestionAt?: Date; // the suggestion exists (M7)
   choice?: { by: ObjectId; kind: Choice; at: Date }; // who moved you both on, and how (shown to both)
   ai?: { lockUntil?: Date; brk?: AiBreak }; // the AI worker's lock and break (lib/session/ai.ts)
+  safety?: { by: ObjectId; at: Date }; // whose entry stopped the session (shown to the writer only, §8.7)
+  saved?: { at: Date; remember: boolean; forgotBy?: ObjectId }; // both chose to keep it (M9)
+  deletedAt?: Date; // the saved content was deleted for both
   createdAt: Date;
   startedAt?: Date;
   closedAt?: Date;
@@ -95,6 +114,53 @@ export async function pauseSession(s: SessionDoc, by: ObjectId, kind: PauseKind)
   return move(s, "paused", { prevState: s.state, pause: { by, kind, at: new Date() } }, clearReady);
 }
 
+const ctxOf = (s: SessionDoc, userId?: ObjectId) => ({
+  sessionId: s._id,
+  coupleId: s.coupleId,
+  role: userId ? s.participants.find((p) => p.userId.equals(userId))?.role : undefined,
+});
+
+/** → closed (from wrap_up, or paused). Keeps the shared view and plan only if both chose
+ *  to save (or both chose to remember); everything else is deleted now (§8.3, DR6). */
+async function closeSession(s: SessionDoc): Promise<SessionDoc | null> {
+  const ps = s.participants;
+  const wrapUp = s.state === "wrap_up" || s.prevState === "wrap_up";
+  const keeps = (p: Participant) => (p.saveChoice === "save" || p.saveChoice === "remember") && !p.deletedAt && !p.deleteBoth;
+  const keep = wrapUp && ps.length === 2 && ps.every(keeps);
+  const remember = keep && ps.every((p) => p.saveChoice === "remember");
+  const deleted = ps.length === 2 && ps.every((p) => p.deleteBoth);
+  const at = new Date();
+  const closed = await move(
+    s,
+    "closed",
+    { closedAt: at, ...(keep && { saved: { at, remember } }), ...(deleted && { deletedAt: at }) },
+    { open: "", noteToPartner: "", pause: "", prevState: "" },
+  );
+  if (!closed) return null;
+  await purgeSession(s._id, keep);
+  await logEvent("session_closed", ctxOf(s), { saved: keep ? (remember ? "remember" : "save") : "none" }, { from: s.state, to: "closed" });
+  return closed;
+}
+
+/** → safety_stop (T6, §8.7): joint features stop for both, the content is deleted, and
+ *  only the writer is shown help. The reason is never stored or shown. */
+export async function safetyStop(s: SessionDoc, by: ObjectId, source: "ai" | "keywords"): Promise<SessionDoc | null> {
+  const now = new Date();
+  const stopped = await (await sessions()).findOneAndUpdate(
+    { _id: s._id, state: { $in: [...ACTIVE_STATES, "paused"] } },
+    {
+      $set: { state: "safety_stop", safety: { by, at: now }, closedAt: now },
+      $unset: { open: "", noteToPartner: "", pause: "", prevState: "" },
+      $inc: { version: 1 },
+    },
+    { returnDocument: "after" },
+  );
+  if (!stopped) return null;
+  await purgeSession(s._id);
+  await logEvent("safety_stop", ctxOf(s, by), { source }, { from: s.state, to: "safety_stop" });
+  return stopped;
+}
+
 /** Applies every rule that depends on time or on both partners. Safe to call often. */
 export async function refresh(s: SessionDoc): Promise<SessionDoc> {
   const now = Date.now();
@@ -117,14 +183,28 @@ async function step(s: SessionDoc, now: number): Promise<SessionDoc | null> {
     return null;
   }
 
+  if (s.state === "paused") {
+    // Content expires after 24 h (§8.3), so an old paused session can't go on; a paused
+    // wrap-up still ends after its 10 minutes.
+    const stale = s.startedAt && now - s.startedAt.getTime() >= CONTENT_TTL_MS;
+    const wrapUpOver = s.prevState === "wrap_up" && s.wrapUpAt && now - s.wrapUpAt.getTime() >= WRAP_UP_TIMEOUT_MS;
+    if (stale || wrapUpOver) return (await closeSession(s)) ?? reread();
+  }
+
   if (s.state === "paused" && s.prevState && checkTransition(s, s.prevState, now).ok) {
     const clearReady = Object.fromEntries(s.participants.map((_, i) => [`participants.${i}.readyAt`, ""] as const));
     return (await move(s, s.prevState, {}, { prevState: "", pause: "", ...clearReady })) ?? reread();
   }
 
   if (isActive(s.state)) {
-    // §7.2: a partner absent for 2 minutes mid-session → paused.
-    const gone = s.participants.find((p) => !p.lastSeenAt || now - p.lastSeenAt.getTime() >= AUTO_PAUSE_MS);
+    // Wrap-up ends when both finish, both delete, or after 10 minutes; content is purged
+    // unless both chose to keep it (§8.3).
+    if (s.state === "wrap_up" && checkTransition(s, "closed", now).ok) return (await closeSession(s)) ?? reread();
+
+    // §7.2: a partner absent for 2 minutes mid-session → paused. Not in wrap-up: there is
+    // nothing left to hold, and leaving after Finish is expected.
+    const gone =
+      s.state !== "wrap_up" && s.participants.find((p) => !p.lastSeenAt || now - p.lastSeenAt.getTime() >= AUTO_PAUSE_MS);
     if (gone) return (await pauseSession(s, gone.userId, "offline")) ?? reread();
 
     // Steps that wait for the AI: move once its output is stored (lib/session/ai.ts).
@@ -344,7 +424,13 @@ export async function submitSide(s: SessionDoc, userId: ObjectId, text: string):
   if ("error" in g) return { status: "not_allowed", reason: g.error };
   if (s.participants[g.i].submittedAt) return { status: "not_allowed", reason: "already_submitted" };
   await addEntry(s._id, userId, { kind: "side", text, inputMode: "typed" });
-  return update(s, { [`participants.${g.i}.submittedAt`]: { $exists: false } }, { $set: { [`participants.${g.i}.submittedAt`]: new Date() } });
+  const now = new Date();
+  // checkDueAt: the safety check (entry_check) runs before the AI does anything else with it.
+  return update(
+    s,
+    { [`participants.${g.i}.submittedAt`]: { $exists: false } },
+    { $set: { [`participants.${g.i}.submittedAt`]: now, [`participants.${g.i}.checkDueAt`]: now } },
+  );
 }
 
 /** clarifying: answer (or skip, text = null) question `index`, in order. */
@@ -359,7 +445,13 @@ export async function answerQuestion(s: SessionDoc, userId: ObjectId, index: num
   return update(
     s,
     { [`participants.${g.i}.answeredCount`]: p.answeredCount ?? { $exists: false } },
-    { $set: { [`participants.${g.i}.answeredCount`]: done + 1, ...(last && { [`participants.${g.i}.clarifiedAt`]: new Date() }) } },
+    // The answers are safety-checked together, once the last one is in (one call, §9.2).
+    {
+      $set: {
+        [`participants.${g.i}.answeredCount`]: done + 1,
+        ...(last && { [`participants.${g.i}.clarifiedAt`]: new Date(), [`participants.${g.i}.checkDueAt`]: new Date() }),
+      },
+    },
   );
 }
 
@@ -390,6 +482,8 @@ export async function acceptSummary(s: SessionDoc, userId: ObjectId): Promise<Ac
 export async function editSummary(s: SessionDoc, userId: ObjectId, text: string): Promise<ActionResult> {
   const g = reviewGate(s, userId);
   if ("error" in g) return { status: "not_allowed", reason: g.error };
+  const stop = await stopIfFlagged(s, userId, text);
+  if (stop) return stop;
   await editSummaryText(s._id, userId, text);
   return update(s, editable(g.i), {});
 }
@@ -399,7 +493,9 @@ export async function explainSummary(s: SessionDoc, userId: ObjectId, text: stri
   const g = reviewGate(s, userId);
   if ("error" in g) return { status: "not_allowed", reason: g.error };
   await addEntry(s._id, userId, { kind: "explain", text, reasons });
-  return update(s, editable(g.i), { $set: { [`participants.${g.i}.rewriting`]: true } });
+  return update(s, editable(g.i), {
+    $set: { [`participants.${g.i}.rewriting`]: true, [`participants.${g.i}.checkDueAt`]: new Date() },
+  });
 }
 
 /** "Change my summary" while waiting for the partner to confirm. */
@@ -483,6 +579,8 @@ const clearAgreed = (s: SessionDoc) =>
 export async function editPlan(s: SessionDoc, userId: ObjectId, rev: number, text: string, tidied = false): Promise<ActionResult> {
   const g = gate(s, userId, "planning");
   if ("error" in g) return { status: "not_allowed", reason: g.error };
+  const stop = await stopIfFlagged(s, userId, text);
+  if (stop) return stop;
   const saved = await writePlan(s._id, rev, text, s.participants[g.i].role, tidied);
   if (saved === null) return { status: "not_allowed", reason: "plan_changed" };
   return update(s, {}, { $unset: clearAgreed(s) });
@@ -504,4 +602,170 @@ export async function agreePlan(s: SessionDoc, userId: ObjectId, rev: number): P
     return { status: "not_allowed", reason: "plan_changed" };
   }
   return r;
+}
+
+// ---------- Calm and safety (M8) ----------
+
+/** The local keyword screen for text that gets no AI check of its own (an own edit, the
+ *  plan): a safety cue stops the session (§8.7). null = carry on. */
+async function stopIfFlagged(s: SessionDoc, userId: ObjectId, text: string): Promise<ActionResult | null> {
+  if (screenText(text) === "none") return null;
+  const stopped = await safetyStop(s, userId, "keywords");
+  return stopped ? { status: "ok", session: stopped } : { status: "not_allowed", reason: "changed" };
+}
+
+/** Heat suggestion (DR5), shown to the writer only: "Take a 2-minute pause". The partner
+ *  sees the same cool-down as from the check-in, never why. */
+export async function heatPause(s: SessionDoc, userId: ObjectId): Promise<ActionResult> {
+  const i = idx(s, userId);
+  if (i < 0 || !isActive(s.state) || !s.participants[i].heatAt) return { status: "not_allowed", reason: "no_suggestion" };
+  const cleared = await (await sessions()).findOneAndUpdate(
+    { _id: s._id, state: s.state, [`participants.${i}.heatAt`]: { $exists: true } },
+    { $unset: { [`participants.${i}.heatAt`]: "" }, $inc: { version: 1 } },
+    { returnDocument: "after" },
+  );
+  if (!cleared) return { status: "not_allowed", reason: "changed" };
+  await logEvent("heat_accepted", ctxOf(s, userId));
+  return { status: "ok", session: (await pauseSession(cleared, userId, "cooldown")) ?? cleared };
+}
+
+/** "I'm okay, keep going". */
+export async function heatDismiss(s: SessionDoc, userId: ObjectId): Promise<ActionResult> {
+  const i = idx(s, userId);
+  if (i < 0 || !s.participants[i].heatAt) return { status: "not_allowed", reason: "no_suggestion" };
+  const r = await update(s, { [`participants.${i}.heatAt`]: { $exists: true } }, { $unset: { [`participants.${i}.heatAt`]: "" } });
+  if (r.status === "ok") await logEvent("heat_dismissed", ctxOf(s, userId));
+  return r;
+}
+
+// ---------- Wrap-up and saved sessions (M9, §7.3, §8.3, §8.4, T5) ----------
+
+function wrapGate(s: SessionDoc, userId: ObjectId): Gate {
+  const g = gate(s, userId, "wrap_up");
+  if ("error" in g) return g;
+  if (s.participants[g.i].doneAt) return { error: "already_finished" };
+  return g;
+}
+const notFinished = (i: number) => ({ [`participants.${i}.doneAt`]: { $exists: false } });
+
+/** "What should we keep?" Each partner's own choice; only kept if both choose it. */
+export async function setSaveChoice(s: SessionDoc, userId: ObjectId, choice: SaveChoice): Promise<ActionResult> {
+  const g = wrapGate(s, userId);
+  if ("error" in g) return { status: "not_allowed", reason: g.error };
+  if (s.participants[g.i].deletedAt && choice !== "none") return { status: "not_allowed", reason: "deleted_for_me" };
+  const r = await update(s, notFinished(g.i), {
+    $set: { [`participants.${g.i}.saveChoice`]: choice },
+    // Choosing to keep it takes back an earlier "Delete for both".
+    ...(choice !== "none" && { $unset: { [`participants.${g.i}.deleteBoth`]: "" } }),
+  });
+  if (r.status === "ok") await logEvent("save_choice", ctxOf(s, userId), { choice });
+  return r;
+}
+
+/** "Finish". The session closes when both finish (or after 10 minutes). */
+export async function finish(s: SessionDoc, userId: ObjectId): Promise<ActionResult> {
+  const g = wrapGate(s, userId);
+  if ("error" in g) return { status: "not_allowed", reason: g.error };
+  return update(s, notFinished(g.i), { $set: { [`participants.${g.i}.doneAt`]: new Date() } });
+}
+
+/** Both deleted a saved session for themselves, or both asked to delete it: it's gone. */
+async function eraseSaved(s: SessionDoc): Promise<SessionDoc> {
+  await deleteSharedContent(s._id);
+  return (
+    (await (await sessions()).findOneAndUpdate(
+      { _id: s._id, state: "closed" },
+      { $unset: { saved: "" }, $set: { deletedAt: new Date() }, $inc: { version: 1 } },
+      { returnDocument: "after" },
+    )) ?? s
+  );
+}
+
+/** One partner's tap on a saved (closed) session. Returns null if not allowed. */
+async function markSaved(s: SessionDoc, i: number, set: Record<string, unknown>, unless: string) {
+  return (await sessions()).findOneAndUpdate(
+    { _id: s._id, state: "closed", saved: { $exists: true }, [`participants.${i}.${unless}`]: { $exists: false } },
+    { $set: set, $inc: { version: 1 } },
+    { returnDocument: "after" },
+  );
+}
+
+/** "Delete for me" (§8.4): in wrap-up, removes my own private content now and means I
+ *  don't save it. On a saved session, removes it from my list; once both have, it's deleted. */
+export async function deleteForMe(s: SessionDoc, userId: ObjectId): Promise<ActionResult> {
+  const i = idx(s, userId);
+  if (i < 0) return { status: "not_allowed", reason: "not_participant" };
+  let r: ActionResult;
+  if (s.state === "wrap_up") {
+    const g = wrapGate(s, userId);
+    if ("error" in g) return { status: "not_allowed", reason: g.error };
+    if (s.participants[i].deletedAt) return { status: "not_allowed", reason: "already_deleted" };
+    await deleteMine(s._id, userId);
+    r = await update(s, notFinished(i), {
+      $set: { [`participants.${i}.deletedAt`]: new Date(), [`participants.${i}.saveChoice`]: "none" },
+    });
+  } else if (s.state === "closed" && s.saved) {
+    const updated = await markSaved(s, i, { [`participants.${i}.deletedAt`]: new Date() }, "deletedAt");
+    if (!updated) return { status: "not_allowed", reason: "already_deleted" };
+    r = { status: "ok", session: updated.participants.every((p) => p.deletedAt) ? await eraseSaved(updated) : updated };
+  } else {
+    return { status: "not_allowed", reason: "nothing_to_delete" };
+  }
+  if (r.status === "ok") await logEvent("delete_me", ctxOf(s, userId), { when: s.state });
+  return r;
+}
+
+/** "Delete for both" (T3: only deletion needs both). One tap waits for the other. */
+export async function deleteForBoth(s: SessionDoc, userId: ObjectId): Promise<ActionResult> {
+  const i = idx(s, userId);
+  if (i < 0) return { status: "not_allowed", reason: "not_participant" };
+  let r: ActionResult;
+  if (s.state === "wrap_up") {
+    const g = wrapGate(s, userId);
+    if ("error" in g) return { status: "not_allowed", reason: g.error };
+    if (s.participants[i].deleteBoth) return { status: "not_allowed", reason: "already_asked" };
+    // Both asked → refresh() closes the session with nothing kept.
+    r = await update(s, notFinished(i), {
+      $set: { [`participants.${i}.deleteBoth`]: true, [`participants.${i}.saveChoice`]: "none" },
+    });
+  } else if (s.state === "closed" && s.saved) {
+    const updated = await markSaved(s, i, { [`participants.${i}.deleteBoth`]: true }, "deleteBoth");
+    if (!updated) return { status: "not_allowed", reason: "already_asked" };
+    r = { status: "ok", session: updated.participants.every((p) => p.deleteBoth) ? await eraseSaved(updated) : updated };
+  } else {
+    return { status: "not_allowed", reason: "nothing_to_delete" };
+  }
+  if (r.status === "ok") await logEvent("delete_both", ctxOf(s, userId), { when: s.state });
+  return r;
+}
+
+/** "Forget this" (T5): either partner turns memory off for a remembered session.
+ *  The save itself stays; the other partner is told. */
+export async function forget(s: SessionDoc, userId: ObjectId): Promise<ActionResult> {
+  const i = idx(s, userId);
+  if (i < 0 || s.state !== "closed" || !s.saved?.remember || s.participants[i].deletedAt) {
+    return { status: "not_allowed", reason: "not_remembered" };
+  }
+  const updated = await (await sessions()).findOneAndUpdate(
+    { _id: s._id, state: "closed", "saved.remember": true },
+    { $set: { "saved.remember": false, "saved.forgotBy": userId }, $inc: { version: 1 } },
+    { returnDocument: "after" },
+  );
+  if (!updated) return { status: "not_allowed", reason: "changed" };
+  await logEvent("forget", ctxOf(s, userId));
+  return { status: "ok", session: updated };
+}
+
+/** The couple's saved sessions that this user hasn't deleted for themselves (Home). */
+export async function savedSessions(coupleId: ObjectId, userId: ObjectId): Promise<SessionDoc[]> {
+  return (await sessions())
+    .find({
+      coupleId,
+      state: "closed",
+      saved: { $exists: true },
+      participants: { $elemMatch: { userId, deletedAt: { $exists: false } } },
+    })
+    .sort({ closedAt: -1 })
+    .limit(20)
+    .toArray();
 }

@@ -152,6 +152,11 @@ test("no private words reach the partner at any step (§8.1)", async () => {
   await act(B, { type: "write_plan" });
   await act(A, { type: "plan_edit", text: "1. Decide by the 15th.", rev: 0 });
   await bothWays("planning");
+  await act(A, { type: "plan_agree", rev: 1 });
+  await act(B, { type: "plan_agree", rev: 1 });
+  assert.equal((await view(A)).state, "wrap_up");
+  await act(B, { type: "save_choice", choice: "save" });
+  await bothWays("wrap_up");
 
   // Another couple sees nothing at all.
   assert.equal((await other.req(`/api/session/${id}/state`)).status, 404);
@@ -171,4 +176,17 @@ test("content documents are purgeable and logs hold no content (§8.3, §9.2)", 
   for (const who of ["A", "B"] as const) for (const m of Object.values(PRIV[who])) assert.ok(!events.includes(m), "events");
   const session = JSON.stringify(await db.collection("sessions").findOne({ _id: sid() }));
   for (const m of [...Object.values(PRIV.A), ...Object.values(PRIV.B)]) assert.ok(!session.includes(m), "session doc has no content");
+});
+
+test("a saved session keeps only the shared summaries and plan; private words are gone (§8.3, DR6)", async () => {
+  await act(A, { type: "save_choice", choice: "save" });
+  for (const d of [A, B]) await act(d, { type: "finish" });
+  const b = await waitFor(() => view(B), (v) => v.state === "closed", "closed");
+  assert.ok(b.saved && b.shared.A.text.includes(A_CONFIRMED), "the confirmed (shared) summary is what's kept");
+  for (const c of ["privateEntries", "privateSummaries", "optionSets"]) {
+    assert.equal(await db.collection(c).countDocuments({ sessionId: sid() }), 0, `${c} deleted`);
+  }
+  await bothWays("closed and saved");
+  const kept = JSON.stringify(await db.collection("sharedViews").find({ sessionId: sid() }).toArray());
+  for (const m of [...Object.values(PRIV.A), ...Object.values(PRIV.B)]) assert.ok(!kept.includes(m), "no private words kept");
 });

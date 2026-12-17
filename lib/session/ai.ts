@@ -18,23 +18,30 @@ import { overlapsPrivate } from "@/lib/llm/overlap";
 import type { InsightsOut, OptionOut, SuggestionOut } from "@/lib/llm/schemas";
 import type { Reader, SharedInput } from "@/lib/llm/prompts";
 import { logEvent } from "@/lib/log/events";
+import { screenText } from "@/lib/safety/keywords";
 import { ACTIVE_STATES, AI_GIVE_UP_MS, AI_RETRY_MS, isActive } from "./machine";
 import * as content from "./content";
-import { getSession, pauseSession, refresh, type AiBreak, type Participant, type SessionDoc } from "./store";
+import { getSession, pauseSession, refresh, safetyStop, type AiBreak, type Participant, type SessionDoc } from "./store";
 
 const LOCK_MS = 5 * 60_000; // longer than one job with all its retries
 const MAX_JOBS_PER_RUN = 6;
 
 export type AiJob =
-  | { kind: "clarify" | "summarize" | "rewrite"; i: number }
+  | { kind: "check" | "clarify" | "summarize" | "rewrite"; i: number }
   | { kind: "shared_view" }
   | { kind: "options" }
   | { kind: "recommend" };
 
 /** What the AI has to do next for this session, or null. Pure. */
 export function nextAiJob(s: SessionDoc): AiJob | null {
-  if (!isActive(s.state)) return null;
   const ps = s.participants;
+  // §8.7, §9.3.3: every submitted entry gets its safety check (entry_check) before the
+  // AI does anything else, even while paused. Nothing moves past telling until it has.
+  if (isActive(s.state) || s.state === "paused") {
+    const i = ps.findIndex((p) => p.checkDueAt);
+    if (i >= 0) return { kind: "check", i };
+  }
+  if (!isActive(s.state)) return null;
   const both = ps.length === 2 && ps.every((p) => p.submittedAt);
   if (s.state === "telling" && both) {
     // DR1: no AI output until both have shared their side.
@@ -82,7 +89,7 @@ async function lock(id: ObjectId): Promise<SessionDoc | null> {
   return (await sessions()).findOneAndUpdate(
     {
       _id: id,
-      state: { $in: [...ACTIVE_STATES] },
+      state: { $in: [...ACTIVE_STATES, "paused"] },
       $and: [
         { $or: [{ "ai.lockUntil": { $exists: false } }, { "ai.lockUntil": { $lte: now } }] },
         { $or: [{ "ai.brk": { $exists: false } }, { "ai.brk.nextAt": { $lte: now } }] },
@@ -127,6 +134,17 @@ export async function runAiWork(id: ObjectId): Promise<void> {
 
 /** The shared break: retry every 60 s; after 10 minutes, pause the session (§9.3). */
 async function onFailure(s: SessionDoc, job: AiJob) {
+  // §9.3.3: safety is never skipped silently. The AI can't check this entry, so the local
+  // keyword screen does; a cue stops the session as usual. Otherwise we wait and retry.
+  if (job.kind === "check") {
+    const p = s.participants[job.i];
+    const { texts } = await content.uncheckedTexts(s._id, p.userId, p.checkedUpTo);
+    if (texts.some((t) => screenText(t) !== "none")) {
+      await unlock(s._id, null);
+      await safetyStop(s, p.userId, "keywords");
+      return;
+    }
+  }
   const now = Date.now();
   const since = s.ai?.brk?.since ?? new Date(now);
   if (now - since.getTime() < AI_GIVE_UP_MS) {
@@ -177,6 +195,7 @@ async function setParticipant(s: SessionDoc, i: number, set: Partial<Participant
 }
 
 async function doJob(s: SessionDoc, job: AiJob) {
+  if (job.kind === "check") return check(s, job.i);
   const who = await people(s);
   const topic = s.topicType;
 
@@ -233,6 +252,28 @@ async function doJob(s: SessionDoc, job: AiJob) {
     await content.rewriteSummary(s._id, p.userId, out);
   }
   await setParticipant(s, job.i, {}, ["rewriting"]);
+}
+
+/** entry_check (heat + safety in one call, §9.2) on this partner's entries since the last
+ *  check: a side, all clarify answers at once, or an "Explain to the AI" correction. */
+async function check(s: SessionDoc, i: number) {
+  const p = s.participants[i];
+  const due = p.checkDueAt;
+  const ctx = { sessionId: s._id, coupleId: s.coupleId, role: p.role };
+  const { texts, upTo } = await content.uncheckedTexts(s._id, p.userId, p.checkedUpTo);
+  // All answers skipped → nothing to check, no call.
+  const out = texts.length ? await callLLM("entry_check", { text: texts.join("\n\n") }, ctx) : null;
+  if (out && out.flag !== "none") {
+    await safetyStop(s, p.userId, "ai");
+    return;
+  }
+  const heat = out?.heat === "high";
+  const at = `participants.${i}`;
+  const set = { ...(upTo && { [`${at}.checkedUpTo`]: upTo }), ...(heat && { [`${at}.heatAt`]: new Date() }) };
+  if (Object.keys(set).length) await (await sessions()).updateOne({ _id: s._id, [`${at}.userId`]: p.userId }, { $set: set });
+  // Only clear the flag if no newer entry came in meanwhile (that one gets its own check).
+  await (await sessions()).updateOne({ _id: s._id, [`${at}.checkDueAt`]: due }, { $unset: { [`${at}.checkDueAt`]: "" } });
+  if (heat) await logEvent("heat_suggested", ctx);
 }
 
 const texts = (v: InsightsOut | undefined) => (v ? [...v.agree, ...v.differ, ...v.misunderstandings] : []);

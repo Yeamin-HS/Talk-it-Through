@@ -6,7 +6,9 @@ import { after, before, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { connect } from "./helpers.ts";
 import type { Db, MongoClient } from "mongodb";
-import { LlmHttpError, LlmUnavailable, callLLM, quotaDay, setTransportForTests, type Transport } from "../lib/llm/provider.ts";
+import {
+  LlmHttpError, LlmUnavailable, assistantResting, callLLM, quotaDay, setTransportForTests, type Transport,
+} from "../lib/llm/provider.ts";
 import { SCHEMAS, STEPS } from "../lib/llm/schemas.ts";
 import { mockOutput } from "../lib/llm/mocks.ts";
 import { overlapsPrivate } from "../lib/llm/overlap.ts";
@@ -127,6 +129,24 @@ test("daily budget reached → skip to the fallback without calling the main mod
   await callLLM("clarify", input);
   assert.deepEqual(calls, [FALLBACK]);
   assert.equal(await db.collection("events").countDocuments({ event: "llm_budget_skip", "meta.model": MAIN }), 1);
+});
+
+test("§9.3.5: the assistant rests only when both models' budgets are spent, until the quota resets", async () => {
+  process.env.LLM_DAILY_BUDGET = "3";
+  process.env.LLM_QUOTA_RESET_UTC = "08:00";
+  script({});
+  const spend = (model: string) =>
+    db.collection("llmUsage").insertOne({ _id: `${quotaDay()}|${model}` as never, day: quotaDay(), model, count: 3 });
+  assert.equal(await assistantResting(), null);
+  await spend(MAIN);
+  assert.equal(await assistantResting(), null, "the fallback still has calls");
+  await spend(FALLBACK);
+  const until = await assistantResting();
+  assert.ok(until, "both spent → resting");
+  const ms = until.getTime() - Date.now();
+  assert.ok(ms > 0 && ms <= 24 * 3_600_000, "resets within a day");
+  assert.equal(until.getUTCHours(), 8);
+  assert.equal(until.getUTCMinutes(), 0);
 });
 
 test("pacing: a full minute waits for the oldest slot to free up", async () => {

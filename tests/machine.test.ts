@@ -56,7 +56,7 @@ test("gated transitions fail while the gate isn't met", () => {
     // Pause, Leave and safety stop are always allowed in an active state (T3, §8.7);
     // waiting → cancelled is checked by role in the store; the rest are end states.
     ...ACTIVE_STATES.flatMap((s) => [`${s}>paused`, `${s}>safety_stop`]),
-    "waiting>cancelled", "safety_stop>closed", "paused>closed",
+    "waiting>cancelled", "safety_stop>closed", "paused>closed", "paused>safety_stop",
     // Once both found it fair, moving on to options/plan/wrap-up needs no new gate.
     "options_shown>planning", "options_shown>wrap_up", "recommendation_shown>planning", "recommendation_shown>wrap_up",
   ]);
@@ -141,12 +141,22 @@ test("wrap_up → closed: both finished, or after the 10-minute timeout", () => 
   assert.equal(checkTransition(session("wrap_up", [fresh(), fresh()], { wrapUpAt: at(60_000) }), "closed", NOW).ok, false);
 });
 
+test("wrap_up → closed when both tap Delete for both; one tap is not enough (§8.4)", () => {
+  const asked = (): MachineParticipant => ({ ...fresh(), deleteBoth: true });
+  assert.ok(checkTransition(session("wrap_up", [asked(), asked()], { wrapUpAt: at() }), "closed", NOW).ok);
+  assert.equal(checkTransition(session("wrap_up", [asked(), fresh()], { wrapUpAt: at() }), "closed", NOW).ok, false);
+});
+
+test("a safety stop can happen while paused, without anyone being ready (§8.7)", () => {
+  assert.ok(checkTransition(session("paused", [{}, {}], { prevState: "telling" }), "safety_stop", NOW).ok);
+});
+
 test("auto-advance rules are legal transitions", () => {
   for (const [from, to] of AUTO_ADVANCE) assert.ok(canTransition(from, to), `${from} → ${to}`);
 });
 
 test("helpers: open/active states and the six steps", () => {
-  assert.deepEqual(STATES.filter((s) => !isOpen(s)), ["closed", "cancelled"]);
+  assert.deepEqual(STATES.filter((s) => !isOpen(s)), ["closed", "cancelled", "safety_stop"]);
   assert.deepEqual(STATES.filter(isActive), [...ACTIVE_STATES]);
   assert.deepEqual(ACTIVE_STATES.map(stepOf), [1, 2, 3, 4, 5, 6, 6, 6, 6]);
   assert.equal(stepOf("paused"), null);

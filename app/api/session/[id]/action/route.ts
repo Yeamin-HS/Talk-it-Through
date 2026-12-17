@@ -1,12 +1,14 @@
 import { z } from "zod";
 import { LlmUnavailable, callLLM } from "@/lib/llm/provider";
 import { kickAi } from "@/lib/session/ai";
-import { ANSWER_MAX, EXPLAIN_REASONS, PLAN_MAX, SIDE_MAX, SUMMARY_MAX } from "@/lib/session/machine";
+import { ANSWER_MAX, EXPLAIN_REASONS, PLAN_MAX, SAVE_CHOICES, SIDE_MAX, SUMMARY_MAX } from "@/lib/session/machine";
 import { readPlan } from "@/lib/session/content";
 import { loadSession, json } from "@/lib/session/route";
 import {
-  acceptSummary, agreePlan, answerQuestion, cancel, checkIn, choose, editPlan, editSummary, explainSummary, leave,
-  markFair, pause, ready, refresh, reopenSummary, somethingMissing, submitSide, wantOptions, wantSuggestion, type ActionResult, type CancelResult, type SessionDoc,
+  acceptSummary, agreePlan, answerQuestion, cancel, checkIn, choose, deleteForBoth, deleteForMe, editPlan, editSummary,
+  explainSummary, finish, forget, heatDismiss, heatPause, leave, markFair, pause, ready, refresh, reopenSummary,
+  setSaveChoice, somethingMissing, submitSide, wantOptions, wantSuggestion, type ActionResult, type CancelResult,
+  type SessionDoc,
 } from "@/lib/session/store";
 import { buildView } from "@/lib/session/views";
 import type { UserDoc } from "@/lib/auth";
@@ -25,6 +27,9 @@ export const dynamic = "force-dynamic";
 //   options_shown: want_suggestion (both, T2)
 //   shared_review (both fair) / options / suggestion: write_plan | take_it_from_here (either, T3)
 //   planning: plan_edit { text, rev } | plan_agree { rev } | plan_tidy { rev } | skip_plan
+//   active, after a high-heat entry (writer only): heat_pause | heat_dismiss
+//   wrap_up: save_choice { choice } | delete_me | delete_both | finish
+//   closed and saved: delete_me | delete_both | forget
 const text = (max: number) => z.string().trim().min(1).max(max);
 const Body = z.discriminatedUnion("type", [
   z.object({ type: z.literal("cancel") }),
@@ -50,6 +55,13 @@ const Body = z.discriminatedUnion("type", [
   z.object({ type: z.literal("plan_edit"), text: z.string().max(PLAN_MAX), rev: z.number().int().min(0) }),
   z.object({ type: z.literal("plan_agree"), rev: z.number().int().min(0) }),
   z.object({ type: z.literal("plan_tidy"), rev: z.number().int().min(0) }),
+  z.object({ type: z.literal("heat_pause") }),
+  z.object({ type: z.literal("heat_dismiss") }),
+  z.object({ type: z.literal("save_choice"), choice: z.enum(SAVE_CHOICES) }),
+  z.object({ type: z.literal("delete_me") }),
+  z.object({ type: z.literal("delete_both") }),
+  z.object({ type: z.literal("finish") }),
+  z.object({ type: z.literal("forget") }),
 ]);
 type Action = z.infer<typeof Body>;
 
@@ -115,6 +127,20 @@ function run(s: SessionDoc, user: UserDoc, a: Exclude<Action, { type: "put_into_
       return editPlan(s, id, a.rev, a.text);
     case "plan_agree":
       return agreePlan(s, id, a.rev);
+    case "heat_pause":
+      return heatPause(s, id);
+    case "heat_dismiss":
+      return heatDismiss(s, id);
+    case "save_choice":
+      return setSaveChoice(s, id, a.choice);
+    case "delete_me":
+      return deleteForMe(s, id);
+    case "delete_both":
+      return deleteForBoth(s, id);
+    case "finish":
+      return finish(s, id);
+    case "forget":
+      return forget(s, id);
   }
 }
 

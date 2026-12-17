@@ -13,7 +13,9 @@ import { Clarifying } from "@/components/session/Clarifying";
 import { AssistantBreak, type Act, type ActOpts } from "@/components/session/CoreBits";
 import { Options } from "@/components/session/Options";
 import { Planning } from "@/components/session/Planning";
-import { WrapUpSoon } from "@/components/session/WrapUpSoon";
+import { WrapUp } from "@/components/session/WrapUp";
+import { SavedSession } from "@/components/session/SavedSession";
+import { HeatSuggestion, SafetyHelp, SessionStopped } from "@/components/session/SafetyScreens";
 import { ReviewOwn } from "@/components/session/ReviewOwn";
 import { SharedReview } from "@/components/session/SharedReview";
 import { Telling } from "@/components/session/Telling";
@@ -41,7 +43,11 @@ export default function SessionRoom({
   const [view, setView] = useState(initial);
   const [misses, setMisses] = useState(0);
   const [sheet, setSheet] = useState<"help" | "leave" | null>(null);
-  const live = view.state !== "cancelled" && view.state !== "closed";
+  // Stop polling once nothing can change any more (a saved session can still be
+  // forgotten or deleted by the partner, so keep polling that one).
+  const ended =
+    view.state === "cancelled" || view.state === "stopped" || (view.state === "closed" && (!view.saved || view.me.deletedForMe));
+  const live = !ended;
 
   // Poll with ?since=<version>: an unchanged session only refreshes presence.
   usePoll(async () => {
@@ -126,7 +132,7 @@ export default function SessionRoom({
       <>
         <SessionShell
           step={view.step}
-          stepLabel={view.state === "planning" ? "Your plan" : undefined}
+          stepLabel={view.state === "planning" ? "Your plan" : view.state === "wrap_up" ? "Wrap-up" : undefined}
           partner={{ label: p.label, online: here, status: here ? "online" : "offline" }}
           onHelp={() => setSheet("help")}
           onLeave={() => setSheet("leave")}
@@ -146,20 +152,38 @@ export default function SessionRoom({
     );
   }
 
+  // Safety stop (§8.7): help for the writer (19); the partner sees only "paused" (23).
+  if (view.state === "stopped") {
+    return (
+      <>
+        <WebHeader>
+          {view.showHelp ? <Chip tone="Help">Session paused</Chip> : <Chip tone={userChip.tone}>{userChip.label}</Chip>}
+        </WebHeader>
+        <main
+          className={`mx-auto flex w-full max-w-[480px] flex-1 flex-col px-4 pt-6 pb-8 lg:px-0 lg:py-10 ${
+            view.showHelp ? "lg:max-w-[560px]" : "pt-16 lg:max-w-[480px]"
+          }`}
+        >
+          {view.showHelp ? <SafetyHelp partnerLabel={view.partner.label} /> : <SessionStopped />}
+        </main>
+      </>
+    );
+  }
+
   return (
     <>
       <WebHeader>
-        <Chip tone={userChip.tone}>{userChip.label}</Chip>
+        {view.state === "closed" ? <Chip tone="Neutral" dot={false}>Session ended</Chip> : <Chip tone={userChip.tone}>{userChip.label}</Chip>}
       </WebHeader>
       <main className="mx-auto flex w-full max-w-[480px] flex-1 flex-col lg:max-w-[520px] lg:py-10">
         {slow && <div className="px-4 pt-3 lg:px-0">{slow}</div>}
-        <Body view={view} onChange={setView} />
+        <Body view={view} onChange={setView} act={act} />
       </main>
     </>
   );
 }
 
-function Body({ view, onChange }: { view: SessionView; onChange: (v: SessionView) => void }) {
+function Body({ view, onChange, act }: { view: SessionView; onChange: (v: SessionView) => void; act: Act }) {
   if (view.state === "waiting") {
     if (!view.me.joined) {
       return (
@@ -171,9 +195,17 @@ function Body({ view, onChange }: { view: SessionView; onChange: (v: SessionView
     return <WaitingRoom view={view} onChange={onChange} />;
   }
   if (view.state === "cancelled") return <Cancelled view={view} />;
-  if (view.state === "safety_stop") {
-    // M8 adds the private help screen for the writer; the partner never sees a reason (§8.7).
-    return <Ended title="This session has been paused." body="You can go back to Home. Help is always available." />;
+  if (view.state === "closed") {
+    if (view.saved && !view.me.deletedForMe) {
+      return (
+        <div className="px-4 py-6 lg:p-0">
+          <SavedSession view={view} act={act} />
+        </div>
+      );
+    }
+    if (view.deletedForBoth) return <Ended title="Deleted for both of you" body="Nothing from this session is kept." />;
+    if (view.me.deletedForMe) return <Ended title="Removed from your list" body="You won't see this session again." />;
+    return <Ended title="This session has ended" body="Nothing from it was kept. You can start a new session from home any time." />;
   }
   return <Ended title="This session has ended" body="You can start a new session from home any time." />;
 }
@@ -190,6 +222,7 @@ function partnerChip(view: SessionView): [string, ChipTone] {
     shared_review: ["Fair", "Reading", p.fair],
     options_shown: ["Asked for one", "Reading", p.wantsSuggestion],
     planning: ["Agreed", "Reading", p.planAgreed],
+    wrap_up: ["Finished", "Choosing", p.done],
   };
   const st = steps[view.state];
   if (!st) return ["Here", "OK"];
@@ -203,6 +236,7 @@ function RightRail({ view }: { view: SessionView }) {
   const mine: [string, ChipTone] =
     (view.state === "reviewing_own" && view.me.confirmed) ? ["Confirmed", "OK"]
     : view.state === "planning" && view.me.planAgreed ? ["Agreed", "OK"]
+    : view.state === "wrap_up" && view.me.done ? ["Finished", "OK"]
     : ["Here", "OK"];
   const note: Partial<Record<SessionView["state"], React.ReactNode>> = {
     check_in: <>Your check-in answer is private. {p.label} only sees that you&apos;re done.</>,
@@ -210,6 +244,7 @@ function RightRail({ view }: { view: SessionView }) {
     clarifying: <>Your answers are private. {p.label} only sees that you&apos;re done.</>,
     reviewing_own: <>Only you see your summary until you confirm it. Corrections stay private.</>,
     shared_review: <>An &ldquo;edited&rdquo; marker shows that a summary was corrected, never what was changed.</>,
+    wrap_up: <>{p.label} is told what you choose to keep or delete, never what you wrote.</>,
   };
   const info: Partial<Record<SessionView["state"], React.ReactNode>> = {
     options_shown: <>Options only appear when you both tap &ldquo;Show options&rdquo;. A single suggestion needs both taps too.</>,
@@ -231,7 +266,18 @@ function RightRail({ view }: { view: SessionView }) {
 
 function ActiveBody({ view, act }: { view: SessionView; act: Act }) {
   // §9.3: the assistant can't be reached → both see the break; the session keeps its state.
-  if (view.assistant.status === "break") return <AssistantBreak view={view} act={act} />;
+  // A partner still writing their side keeps their editor (the break is about the other's entry).
+  const writing = view.state === "telling" && !view.me.submitted;
+  if (view.assistant.status === "break" && !writing) return <AssistantBreak view={view} act={act} />;
+  return (
+    <>
+      {view.me.heatSuggested && <HeatSuggestion view={view} act={act} />}
+      <StepBody view={view} act={act} />
+    </>
+  );
+}
+
+function StepBody({ view, act }: { view: SessionView; act: Act }) {
   switch (view.state) {
     case "check_in":
       return <CheckIn view={view} act={act} />;
@@ -249,7 +295,7 @@ function ActiveBody({ view, act }: { view: SessionView; act: Act }) {
     case "planning":
       return <Planning view={view} act={act} />;
     case "wrap_up":
-      return <WrapUpSoon view={view} />; // M9: save, delete, survey
+      return <WrapUp view={view} act={act} />;
     default:
       return null;
   }

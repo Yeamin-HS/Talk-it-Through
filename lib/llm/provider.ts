@@ -151,6 +151,27 @@ export async function usedToday(model: string): Promise<number> {
   return (await (await usage()).findOne({ _id: `${quotaDay()}|${model}` }))?.count ?? 0;
 }
 
+/** When the next quota day starts (LLM_QUOTA_RESET_UTC). */
+export function nextReset(now = Date.now()): Date {
+  return new Date(Date.parse(`${quotaDay(now)}T${(env("LLM_QUOTA_RESET_UTC") || "00:00").padStart(5, "0")}:00Z`) + 24 * 3_600_000);
+}
+
+/** §9.3.5: both the main and the fallback model have used today's budget, so a new
+ *  session can't start. Returns when the quota resets, or null if the assistant is
+ *  available. In mock mode the assistant never rests, except for a development flag
+ *  (a `devFlags` document { _id: "resting" }) used by the tests. */
+export async function assistantResting(): Promise<Date | null> {
+  if (isMock() && !testTransport) {
+    if (process.env.NODE_ENV === "production") return null;
+    const flag = await (await getDb()).collection<{ _id: string }>("devFlags").findOne({ _id: "resting" });
+    return flag ? nextReset() : null;
+  }
+  const models = modelsFor("clarify");
+  if (!models.length) return null;
+  const used = await Promise.all(models.map(usedToday));
+  return used.every((n) => n >= dailyBudget()) ? nextReset() : null;
+}
+
 async function countUse(model: string) {
   const day = quotaDay();
   await (await usage()).updateOne({ _id: `${day}|${model}` }, { $inc: { count: 1 }, $setOnInsert: { day, model } }, { upsert: true });

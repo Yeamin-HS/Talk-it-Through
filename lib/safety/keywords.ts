@@ -1,6 +1,7 @@
 // Local safety keyword screen (spec §9.3). The backup for entry_check when the
 // AI can't run: Bangla, English and Banglish phrases for self-harm, violence and
-// abuse. It errs on the side of caution; a match leads to safety_stop (M8).
+// abuse. It errs on the side of caution; a match leads to safety_stop. Used when
+// entry_check can't run, and on text that gets no AI check (own edits, the plan).
 // Returns only the category, never the matched words (nothing to log).
 
 export type SafetyFlag = "none" | "self_harm" | "violence" | "abuse";

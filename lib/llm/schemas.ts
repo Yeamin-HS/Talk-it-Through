@@ -45,7 +45,7 @@ export const SCHEMAS = {
   recommend: z.object({ forA: Suggestion, forB: Suggestion.optional() }),
   // The couple's own plan, tidied on request; meaning unchanged.
   plan_tidy: z.object({ tidied: text(2000) }),
-  // Heat and safety in one call (spec §9.2). Wired into the flow in M8.
+  // Heat and safety in one call (spec §9.2), on every submitted entry (lib/session/ai.ts).
   entry_check: z.object({
     heat: z.enum(["low", "medium", "high"]),
     flag: z.enum(["none", "abuse", "self_harm", "violence"]),

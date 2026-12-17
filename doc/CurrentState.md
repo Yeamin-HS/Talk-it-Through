@@ -9,7 +9,7 @@
 
 ## 🟨 Now
 
-Nothing in progress. **M7 is done: a session now runs from check-in to wrap-up (in mock mode). M8 is next.** UI follows `design/DESIGN.md` + `design/screens/` (see "Design" below).
+Nothing in progress. **M8 and M9 are done.** A session now runs from check-in to its close. It can be stopped safely, and nothing is kept unless both partners choose it (in mock mode). **M10 is next.** UI follows `design/DESIGN.md` + `design/screens/` (see "Design" below).
 
 ## ✅ Done
 
@@ -23,6 +23,8 @@ Nothing in progress. **M7 is done: a session now runs from check-in to wrap-up (
 | M5 | LLM layer and language fixtures | 2026-12-17 | See below |
 | M6 | Core loop: tell, clarify, own summary, shared view | 2026-12-17 | See below |
 | M7 | Options, recommendation, couple plan | 2026-12-17 | See below |
+| M8 | Calm and safety: heat check, safety stop, help | 2026-12-17 | See below |
+| M9 | Wrap-up: save, forget, delete, purge | 2026-12-17 | See below |
 
 **M1 details**
 - Next.js 16 (App Router, TypeScript) + Tailwind 4, set up by hand (no create-next-app)
@@ -92,11 +94,32 @@ Nothing in progress. **M7 is done: a session now runs from check-in to wrap-up (
 - The two-circle "pair" (M05) is drawn in code with the export's geometry, so it works whichever partner starts.
 - M06's "Nusrat's phone" label is a prototype annotation; Home shows the greeting there. Cancelled notes ("can't join right now", "invite has closed") and the "You're both here" placeholder have no Figma frame yet.
 
+**M8 and M9 screens (2026-12-17): differences from the design**
+- 19 (safety stop, the writer only):
+  - Each help row also has a Bangla line (spec §8.8: the directory is bilingual).
+  - The Private note adds "What you wrote in this session has been deleted."
+  - "See contact" opens kaanpeteroi.org. **Verify it, with the numbers (D5).**
+  - The in-session Help sheet now uses the same directory.
+- 23 (the partner):
+  - The design's "Nothing has been shared, and nothing is lost" is not true: a safety stop deletes the content. It now reads "Nothing more will be shared, and what you both wrote has been deleted. You can start again another time."
+  - A ghost "Help contacts" button opens the Help sheet, because this screen has no menu.
+- Heat suggestion: no Figma frame. It is an AI-toned card like the check-in cool-down (07), above the step, for the writer only.
+- 16 (wrap-up):
+  - It keeps the session bar (mobile) and the rails (web), because spec §7.3 says Pause, Leave and Help are always visible. W16 shows a plain page.
+  - The step label reads "Wrap-up".
+  - The agreed plan, or who chose to stop, is shown at the top.
+  - Below the choices, a note says what the partner chose ("Nusrat chose to save… It's kept only if you choose it too").
+  - Both delete buttons ask for confirmation in a sheet. "Delete for both" shows "(1 of 2)".
+  - Finish shows a "You're done" state that names who we're waiting for. The survey (17) comes in M11.
+- Saved session (no Figma frame): the confirmed summaries and the plan, with Forget this, Delete for me and Delete for both (n of 2), plus notices of the partner's changes.
+- Home lists saved sessions under "Saved by both of you".
+- Home "resting": an Info note in the main card. Start, Plan together and Quick check-in are disabled.
+
 **M7 screens (2026-12-17): differences from the design**
 - 13: after both tap This is fair, the fair card becomes a next-step card ("Show options (n of 2)", Write our own plan, We'll take it from here). The design goes straight to 14 and has no frame for this choice.
 - 14: the single suggestion appears as an AI-toned card in place of "Want the AI to suggest one?" (no Figma frame). The web right rail's Info note matches W14.
 - 15: a "Nusrat chose to write your own plan" note, a "Last change by…" line under the box, and a short line on how agreement works. "Use my version" / "Keep theirs" appears only after a clash.
-- 16 is a placeholder until M9.
+- 16 was a placeholder in M7. M9 built it.
 
 **M6 screens (2026-12-17): differences from the design**
 - 08: "Hold to speak" is left out until voice (M10). On web the "Your side" title replaces the Private note, which moves to the right rail as in W08. After sharing, a "Your side is with the AI" state names who we're waiting for (spec §10).
@@ -235,13 +258,93 @@ Nothing in progress. **M7 is done: a session now runs from check-in to wrap-up (
 - ✅ `npm test` 66/66 (machine 13, llm 10, auth 10, waiting 9, session 10, core 6, options 6, privacy 2); `tsc` and `next build` pass.
 - ✅ Screens 13 (next step), 14, 14 + suggestion, 15 and the wrap-up placeholder rendered from a real session at 390 and 1280, and compared with M14, M15, W14 and W15.
 
+**M8 details**
+- **When the safety check runs** (`lib/session/ai.ts`): a new `check` job runs before every other AI job, and also while paused.
+  - It covers each side as soon as it is shared, each partner's clarify answers together (once the last is in), and each "Explain to the AI" correction.
+  - Nothing moves past telling until both sides are checked (§9.3.3).
+  - Per partner: `checkDueAt` (waiting for a check) and `checkedUpTo`. A newer entry is never marked checked by mistake.
+  - The safety check runs as soon as a side is shared, before the partner shares. DR1 is about **output**, and the check shows nothing to anyone, so `core.test.ts` now expects only `entry_check` calls at that point.
+- **When the AI can't run the check:** the local keyword screen decides (`onFailure`). A cue means `safety_stop`. Otherwise the usual break, retry and 10-minute pause apply.
+- **Own edits and plan edits** ("Edit myself", the plan) get the keyword screen at once, with no AI call (to stay within 11 calls a session).
+- **`safetyStop()`** (`lib/session/store.ts`), from any active or paused state:
+  - The state becomes `safety_stop`, and `safety { by, at }` records whose entry it was.
+  - The session is no longer `open`, so the couple can start again another time (`isOpen` now excludes `safety_stop`).
+  - The note and **all content are deleted at once**.
+  - Logged as `safety_stop` with `{ source: "ai" | "keywords" }` and the writer's role. **The reason is never stored.**
+  - Machine: `paused → safety_stop` was added.
+- **What each partner's view shows:**
+  - Both get the state **`"stopped"`**; only the writer gets `showHelp: true`. No field name or value mentions safety.
+  - `me.heatSuggested` is the writer's own; the partner's view has no heat field.
+- **Heat:** `heat: "high"` from `entry_check` sets `heatAt` on that partner and logs `heat_suggested`.
+  - `heat_pause` starts the usual cool-down pause (the partner sees "Cool-down started by…", never why) and logs `heat_accepted`.
+  - `heat_dismiss` logs `heat_dismissed`.
+  - The mock reports high heat for "!!!" or three words in capitals.
+- **§9.3.5 "resting":** `assistantResting()` in `lib/llm/provider.ts` says when the main and fallback models have both used today's budget, and returns the next reset (`LLM_QUOTA_RESET_UTC`).
+  - `POST /api/session/start` answers 503 `{ error: "resting", until }`.
+  - Home shows "The assistant is resting. Please try again after 2:00 pm (Bangladesh time)", in English and Bangla, and disables Start. An open session stays reachable.
+  - In mock mode it is never resting, except with a development flag (`devFlags` `{ _id: "resting" }`), used by the tests.
+- **UI:**
+  - `HelpDirectory` (shared by 19 and the Help sheet)
+  - `SafetyScreens` (`SafetyHelp` 19, `SessionStopped` 23, `HeatSuggestion`)
+  - While the assistant is on a break, a partner who hasn't shared yet keeps their editor.
+  - The new-session form shows the resting note on a 503.
+
+**M8 checks**
+- ✅ `npm run test:safety` 7/7:
+  - a cue in a side stops the session for both. The writer's view and page show help (19), and the partner's show 23. The partner's state, presence and page contain none of "safety", "violence", "abuse", "self_harm" or "not be safe". Content is deleted, the note is gone, and further actions are refused. The event holds no reason, and a new session can start.
+  - with the AI failing, a Bangla cue stops the session through the keyword screen.
+  - with the AI failing and no cue, the session stays in telling with no clarify call (the partner can still write), then moves on once the check runs.
+  - a cue in a clarify answer, and in "Edit myself", stops the session too.
+  - heat: a pause is suggested to the writer only; taking it gives a cool-down, and resume works; dismissing it works too.
+  - Home shows "resting" and start returns 503; once the assistant is back, start works.
+  - another couple gets 404.
+- ✅ `npm run test:llm` 11/11: the resting rule (only when **both** budgets are spent; it resets at `LLM_QUOTA_RESET_UTC`).
+- ✅ `npm run test:machine` 15/15: `paused → safety_stop`, and `safety_stop` is not open.
+- ✅ Screens 19, 23, the heat card and Home "resting" were rendered from real sessions at 390 and 1280, and compared with M19/W19 and M23/W23.
+
+**M9 details**
+- **The rules** (`lib/session/store.ts`):
+  - Each partner sets `saveChoice` (`none` by default, `save`, `remember`). Finish sets `doneAt`, and choices are locked after Finish.
+  - `closeSession()` keeps the content only if **both** chose save or remember (and neither deleted). It is remembered only if both chose remember.
+  - It runs when both finish, both tap Delete for both, or after the 10-minute wrap-up timeout (applied lazily by `refresh()`).
+  - Wrap-up never auto-pauses an absent partner: leaving after Finish is expected.
+  - A paused wrap-up also ends after its 10 minutes. A paused session older than 24 h (the content TTL) is closed with nothing kept.
+- **What is kept or deleted** (`content.ts` `purgeSession`):
+  - Private entries, private summaries and options are always deleted at close.
+  - With a joint save, `sharedViews` (both confirmed summaries) and `plans` stay, with `purgeAfter` removed. Without one, they are deleted too.
+  - The session document loses its note. Logged as `session_closed { saved }`.
+- **Delete for me:**
+  - In wrap-up, it deletes my private entries and summary now, and sets my choice to `none`.
+  - On a saved session, it removes the session from my list (`deletedAt`). When both have done this, the content is deleted.
+- **Delete for both** needs both taps, in wrap-up (it then closes with nothing kept) and on a saved session (then deleted: session `deletedAt`).
+- **Forget this:** either partner, on a remembered session. It turns memory off and keeps the save (`saved.forgotBy`).
+- **Every change is told to the partner** (§8.4, G18): the view has `partner.saveChoice / deletedForMe / deleteBoth / done` and `saved.forgotBy`. Logged: `save_choice`, `delete_me`, `delete_both`, `forget`.
+- **Routes:** `/action` adds `save_choice`, `finish`, `delete_me`, `delete_both` and `forget`.
+- **Home:** "Saved by both of you" lists the couple's saved sessions that I haven't deleted. Each opens the saved view, and the list notes if the partner asked to delete. While in wrap-up, Home shows "Back to the wrap-up".
+- **UI:** `WrapUp` (16, replacing `WrapUpSoon`), `SavedSession`, and closed states ("Deleted for both of you", "Removed from your list", "Nothing from it was kept"). The session page keeps polling a saved session, so the partner's changes appear.
+- **"Remember for next time"** is stored and can be forgotten, but **nothing uses it yet**. Using remembered sessions in prompts belongs with the Settings "Remember past sessions" toggle (M10, G12).
+
+**M9 checks**
+- ✅ `npm run test:wrapup` 8/8:
+  - DR6: without a joint save every content document is deleted, the note is gone, and Home lists nothing. A full session with options and a suggestion makes **11** AI calls.
+  - one partner's choice alone keeps nothing, and the other is told.
+  - both save: only the shared view and plan stay, without TTL, and both see them on Home. Delete for me ×2 removes it.
+  - remember needs both, and Forget this tells the other.
+  - Delete for both needs two taps, in wrap-up and on a saved session.
+  - Delete for me in wrap-up deletes only my own words and blocks saving.
+  - the time rules: 10-minute close, no auto-pause in wrap-up, 24 h stale pause.
+  - validation, wrong states, and another couple gets 404.
+- ✅ `privacy.test.ts` 3/3: it now runs through wrap-up and a joint save. No private marker reaches the partner, and none is kept in the saved content.
+- ✅ `waiting.test.ts`: the partner's view now also has the wrap-up choices (yes/no flags plus `saveChoice`, one of 3 values).
+- ✅ `npm test` 85/85; `tsc` and `next build` pass.
+- ✅ Screen 16 (with a partner notice), the "You're done" state, the saved session and Home's saved list were rendered at 390 and 1280, and compared with M16/W16.
+
 ## ⏭️ Next
 
-**M8: Calm and safety** (screens 19, 23)
-- Run `entry_check` (heat + safety in one call) on every submitted entry, with the local keyword screen as backup (§9.3.3: don't move past telling without a safety check).
-- Heat → suggest a pause. Abuse / violence / self-harm cues → `safety_stop`: the private help directory for the writer (19); the partner sees only "This session has been paused" (23), never the reason.
-- The rest of §9.3: Home "The assistant is resting" when both models' daily budgets are spent, with Start disabled.
-- Still open: fixture batch 2 (including options for DR3) and the team's review of batch 1.
+**M10: Voice, plan-together mode, About-me notes, settings page** (screens 21, 22)
+- Voice input (`transcribe`, mic only while active, audio discarded; §8.6), plan-together mode (`plan_overlap`, screen 22), About-me notes (never quoted, T4), and the full Settings page (language, tone, notifications, "Remember past sessions").
+- Decide with the team how remembered sessions feed into later prompts (G12); M9 only stores the choice.
+- Still open: fixture batch 2 (including options for DR3, and `entry_check` on real calls) and the team's review of batch 1.
 
 ## 📋 All milestones
 
@@ -254,9 +357,9 @@ Nothing in progress. **M7 is done: a session now runs from check-in to wrap-up (
 | M5 | LLM layer and language fixtures | ✅ done |
 | M6 | Core loop: tell, clarify, own summary, shared view | ✅ done |
 | M7 | Options, recommendation, couple plan | ✅ done |
-| M8 | Calm and safety: heat check, safety stop, help | ⬜ todo (next) |
-| M9 | Wrap-up: save, forget, delete, purge | ⬜ todo |
-| M10 | Voice, plan-together mode, About-me notes | ⬜ todo |
+| M8 | Calm and safety: heat check, safety stop, help | ✅ done |
+| M9 | Wrap-up: save, forget, delete, purge | ✅ done |
+| M10 | Voice, plan-together mode, About-me notes | ⬜ todo (next) |
 | M11 | Research logging, micro-survey, CSV export | ⬜ todo |
 | M12 | Polish and pilot checklist | ⬜ todo |
 
@@ -279,7 +382,11 @@ Legend: ⬜ todo · 🟨 in progress · ✅ done · ⛔ blocked
   - A disagreement session makes 5–7 calls in a row (clarify, summary, shared view), so on the free tier each step can mean a wait of more than 30 s.
   - Re-test on another day and on the paid tier (D1) before the pilot. If it stays slow, consider `thinkingConfig` (lower thinking) or a faster model. That's a team decision, since it affects quality.
 - **Fixture review (DR8):** batch 1 results need the team's hand review (`tests/fixtures/results-2026-12-17.md`), and batch 2 is still to run.
-- The safety pieces (`entry_check` prompt and schema, the keyword screen) exist but aren't wired into the flow yet: that's M8. Until then, a session has no safety stop.
+- **Safety decisions to confirm with the team (M8):**
+  - The keyword screen is used only when the AI check can't run, and on own edits and plan edits. Its terms are broad, so it may stop a session on a false positive.
+  - A safety stop deletes the session's content at once.
+  - **Verify the help directory (D5)**: 999, 109, and the Kaan Pete Roi link (kaanpeteroi.org).
+- The micro-survey (17) after Finish comes in M11. Until then, Finish leads to "You're done", then Home.
 
 - `ADMIN_EXPORT_TOKEN` (needed for M11) is empty in `.env.local`.
 - Consent and privacy wording (EN + BN) on `/consent` and `/login` should be reviewed by the team and matched to the paper consent form.

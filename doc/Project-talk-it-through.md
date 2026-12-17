@@ -17,8 +17,8 @@
 | M5 | LLM layer and language fixtures | ✅ done | 2026-12-17: `llm.test.ts` 10/10 (mock, retry, fallback, budget, pacing, no content in logs, overlap, keyword screen); mock flow makes zero Gemini calls; a simulated 429 shows the break to both and recovers (`core.test.ts`). Fixture batch 1 (9 + 1 pair) in `tests/fixtures/results-2026-12-17.md`, **team review pending**. |
 | M6 | Core loop: tell, clarify, own summary, shared view | ✅ done | 2026-12-17: **Minimum demoable prototype.** `core.test.ts` 6/6 (every gate, Something's missing, §8.2 regeneration, §9.3 break and 10-min pause) and `privacy.test.ts` 2/2; `npm test` 60/60. Screens 08–13 and 20 checked at 390 and 1280. |
 | M7 | Options, recommendation, couple plan | ✅ done | 2026-12-17: `options.test.ts` 6/6 (options and suggestion each need both taps; either partner can write a plan, take it from here or skip; the shared plan uses revisions, and any edit clears both agreements; tidy on request; another couple gets 404); privacy test extended through planning; `npm test` 66/66. Screens 13 (next step), 14 and 15 checked at 390 and 1280. |
-| M8 | Calm and safety: heat check, safety stop, help | ⬜ todo | |
-| M9 | Wrap-up: save, forget, delete, purge | ⬜ todo | |
+| M8 | Calm and safety: heat check, safety stop, help | ✅ done | 2026-12-17: `safety.test.ts` 7/7: a cue stops the session, and only the writer sees help (19). The partner sees "paused" (23), and nothing in their data names the reason. With the AI down, the keyword screen still stops the session, and nothing moves past telling unchecked. Cues in answers and own edits are caught too. A high-heat pause suggestion goes to the writer only. Home shows "resting" and Start is refused (503). The `llm.test.ts` resting test also passes. Screens 19, 23 and the heat card were checked at 390 and 1280. |
+| M9 | Wrap-up: save, forget, delete, purge | ✅ done | 2026-12-17: `wrapup.test.ts` 8/8: without a joint save every content document is deleted at close (DR6), and a full session makes 11 AI calls. Both must choose save or remember. Saved sessions keep only the shared summaries and plan, with no TTL. Delete for me and Delete for both work in wrap-up and on saved sessions, Forget this works, the partner is told of every change, and the time rules hold. `privacy.test.ts` now runs through to the close. Screen 16, the saved session and the Home list were checked at 390 and 1280. |
 | M10 | Voice, plan-together mode, About-me notes | ⬜ todo | |
 | M11 | Research logging, micro-survey, CSV export | ⬜ todo | |
 | M12 | Polish and pilot checklist | ⬜ todo | |
@@ -287,9 +287,13 @@ sessions: { _id, coupleId, topicType: "disagreement"|"decision"|"plan"|"checkin"
             startedBy: userId, noteToPartner?: string,      // DR7, shown on join screen
             participants: [{ userId, role, joinedAt?, lastSeenAt?, checkIn?: { rating, at },
                              submittedAt?, clarifiedAt?, ownConfirmedAt?, fairAt?, wantsOptions?,
-                             wantsSuggestion?, planAgreedAt?, readyAt?, doneAt?, saveChoice?, deleteBoth?,
+                             wantsSuggestion?, planAgreedAt?, readyAt?, doneAt?,
+                             saveChoice?: "none"|"save"|"remember", deleteBoth?, deletedAt?,   // wrap-up (M9); deletedAt = "Delete for me"
                              // AI progress, no content (M6):
-                             questionCount?, answeredCount?, summaryAt?, rewriting? }],
+                             questionCount?, answeredCount?, summaryAt?, rewriting?,
+                             // safety (M8), never in the partner's view:
+                             checkDueAt?, checkedUpTo?,     // entries waiting for entry_check / checked up to
+                             heatAt? }],                    // high heat: suggest a pause to this partner only
             open?: true,                                    // unique per couple while not closed/cancelled
             cancelReason?: "cancel"|"not_now"|"timeout",
             pause?: { by: userId, kind: "pause"|"cooldown"|"leave"|"offline"|"assistant", at },
@@ -298,7 +302,10 @@ sessions: { _id, coupleId, topicType: "disagreement"|"decision"|"plan"|"checkin"
             optionsAt?, suggestionAt?,                      // options / suggestion exist (M7)
             choice?: { by: userId, kind: "plan"|"done"|"skip_plan", at },  // who moved you both on (M7, T3)
             ai?: { lockUntil?, brk?: { since, attempt, nextAt } },  // AI worker lock + "short break" (§9.3)
-            heat?: "low"|"medium"|"high", createdAt, startedAt?, closedAt?, purgeAfter? }
+            safety?: { by: userId, at },                    // whose entry stopped it; shown to that partner only (M8)
+            saved?: { at, remember: boolean, forgotBy? },   // both chose to keep it (M9)
+            deletedAt?,                                     // the saved content was deleted for both (M9)
+            createdAt, startedAt?, closedAt? }
 
 // PRIVATE (author-only) — §8
 privateEntries:   { _id, sessionId, authorId, kind: "side"|"clarify_answer"|"ideas"
@@ -321,7 +328,9 @@ plans:        { _id, sessionId, text, rev, updatedBy?: "A"|"B", tidied?, updated
 // RESEARCH (no content) — §11
 events, surveys
 ```
-**`/state` returns a per-user view built by `lib/session/views.ts`, never raw documents** (§8.1).
+**`/state` returns a per-user view built by `lib/session/views.ts`, never raw documents** (§8.1). A `safety_stop` is sent to **both** partners as the state `"stopped"`; only the writer's view has `showHelp: true` (§8.7).
+
+**Ending a session (M9):** on `closed`, content is deleted unless both chose to save. A joint save keeps only `sharedViews` and `plans`, with `purgeAfter` removed; private entries, private summaries and options are always deleted. A `safety_stop` deletes all content at once. A paused session older than 24 h (the content TTL) is closed.
 
 ---
 
@@ -366,7 +375,7 @@ events, surveys
 - On HTTP 429 or 5xx: retry at 2 s, 5 s and 10 s (respect `retryDelay` in the error body if present), then use `GEMINI_FALLBACK_MODEL`, then go to the **limit-hit behaviour** in §9.3.
 - Log the step, model, latency, tokens, retries, fallback and the **raw error body**. **Never log prompt or response text.**
 - Send each step only what it needs. **Budget: 11 or fewer calls per disagreement session.** Ways to save calls:
-  - Run `heat_check` and `safety_check` as **one combined call** per entry (`{ heat, flag, confidence }`).
+  - Run `heat_check` and `safety_check` as **one combined call** per entry (`{ heat, flag, confidence }`). (M8: one call per side, one for each partner's clarify answers together, one per "Explain to the AI". Own edits and plan edits get the local keyword screen only.)
   - `clarify` may return "no questions needed" and skip the step.
   - Don't call the AI for status changes, presence or UI text.
 
@@ -551,19 +560,19 @@ Review by hand that the meaning is preserved, the script is mirrored and there's
 - [x] DR2: the shared view is blocked until both confirm; an edit shows only a marker. *(M6, `core.test.ts` and `privacy.test.ts`.)*
 - [ ] DR3: options and suggestion each need both taps; 10 sampled outputs have no verdict or blame. *(Both taps: verified in M7, `tests/options.test.ts`. The 10 sampled real outputs are planned for the next fixture batch.)*
 - [ ] DR4: login to session start takes 4 taps or fewer for the joining partner; voice works on Android Chrome.
-- [ ] DR5: either partner can pause or leave in any active state; a safety cue triggers a private help screen and the partner sees no reason. *(Pause/leave in every active state: verified in M4, `tests/session.test.ts`. Safety cue: M8.)*
-- [ ] DR6: a session closed without a joint save leaves only `events` and `surveys`; `privacy.test.ts` passes. *(`privacy.test.ts` passes since M6; the close-and-purge part is M9.)*
+- [x] DR5: either partner can pause or leave in any active state; a safety cue triggers a private help screen and the partner sees no reason. *(Pause/leave: M4, `tests/session.test.ts`. Safety cue: M8, `tests/safety.test.ts`.)*
+- [x] DR6: a session closed without a joint save leaves only `events` and `surveys`; `privacy.test.ts` passes. *(M9, `tests/wrapup.test.ts`: no content document is left; the session document keeps no note. `privacy.test.ts` runs through to the close.)*
 - [ ] DR7: B sees A's own note on the join screen; Not now is gentle.
 - [ ] DR8: fixtures pass review; each partner gets their own output language. *(Per-person language is built (M5/M6); fixture batch 1 is waiting for the team's review.)*
 - [ ] DR9: the tone setting visibly changes the register.
-- [ ] DR10: notifications are low by default; the anti-dependency note appears at wrap-up.
+- [ ] DR10: notifications are low by default; the anti-dependency note appears at wrap-up. *(The note at wrap-up: M9, screen 16. The notifications setting: M10.)*
 
 **Reliability and quota**
 - [ ] With `LLM_MOCK=true`, a full session makes **zero** Gemini calls. *(Verified through shared_review (M5/M6, `core.test.ts`); re-check once M7–M9 add the later steps.)*
 - [x] A forced 429 shows the "short break" message, keeps all input, and recovers via retry or fallback. *(M5, `core.test.ts`.)*
-- [ ] When `LLM_DAILY_BUDGET` is reached, calls skip to the fallback; when both models are spent, Home shows the "resting" message and Start is disabled.
-- [ ] If the AI is unavailable, the local safety keyword screen still triggers `safety_stop` on a test phrase.
-- [ ] A full real session uses **11 or fewer** Gemini calls (checked in `llmUsage`).
+- [x] When `LLM_DAILY_BUDGET` is reached, calls skip to the fallback; when both models are spent, Home shows the "resting" message and Start is disabled. *(M5 + M8: `llm.test.ts`, `safety.test.ts`; the start route also refuses with 503.)*
+- [x] If the AI is unavailable, the local safety keyword screen still triggers `safety_stop` on a test phrase. *(M8, `safety.test.ts`.)*
+- [ ] A full real session uses **11 or fewer** Gemini calls (checked in `llmUsage`). *(In mock mode a full session with options and a suggestion makes exactly 11 calls (M9, `wrapup.test.ts`). Still to confirm with real calls.)*
 - [ ] Works on a slow 3G throttle; polling resumes after a network drop.
 - [ ] At least 3 meaningful tasks are demoable end to end (§1).
 

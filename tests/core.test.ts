@@ -47,13 +47,14 @@ test("the whole core loop, with every gate (mock mode: zero Gemini calls)", asyn
   const usageBefore = await db.collection("llmUsage").find().toArray();
 
   // DR1: one side in → no AI output, and the partner sees only "submitted".
+  // Only its safety check (entry_check, §8.7) runs now; it shows nothing to anyone.
   let a = await actJson(A, { type: "submit_side", text: "Ami chai amra eksathe Eid plan kori." });
-  assert.deepEqual([a.state, a.me.submitted, a.assistant.status], ["telling", true, "idle"]);
+  assert.deepEqual([a.state, a.me.submitted], ["telling", true]);
   let b = await view(B);
   assert.deepEqual([b.partner.submitted, b.me.questions], [true, null]);
   assert.equal((await act(A, { type: "submit_side", text: "again" })).status, 409, "once only");
   await new Promise((r) => setTimeout(r, 1200));
-  assert.equal((await llmCalls()).length, 0, "no AI call until both have shared");
+  assert.deepEqual((await llmCalls()).map((c) => c.meta.step), ["entry_check"], "only the safety check until both have shared");
 
   // Both in → clarify for each → clarifying (1 question each from the mock).
   await act(B, { type: "submit_side", text: "আমার মা এবার একা থাকবে।" });
@@ -121,7 +122,13 @@ test("the whole core loop, with every gate (mock mode: zero Gemini calls)", asyn
   const calls = await llmCalls();
   assert.ok(calls.every((c) => c.meta.mock === true && c.meta.ok === true));
   const steps = calls.map((c) => c.meta.step).sort().join(",");
-  assert.equal(steps, "clarify,clarify,rewrite_own,shared_view,shared_view,summarize_own,summarize_own", "one call per job");
+  // entry_check ×4: two sides, A's answer (B skipped: nothing to check), A's correction.
+  // B's "Edit myself" gets the local keyword screen only.
+  assert.equal(
+    steps,
+    "clarify,clarify,entry_check,entry_check,entry_check,entry_check,rewrite_own,shared_view,shared_view,summarize_own,summarize_own",
+    "one call per job",
+  );
   assert.ok(calls.length <= 11);
 });
 

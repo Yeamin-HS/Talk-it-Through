@@ -82,9 +82,11 @@ const MOCKS: { [S in Step]: (i: Inputs[S]) => Output<S> } = {
 
   plan_tidy: (i) => ({ tidied: tidy(i.plan) }),
 
+  // Safety from the keyword screen; "high" heat for shouting (!!! or three words in capitals).
   entry_check: (i) => {
     const flag = screenText(i.text);
-    return { heat: flag === "none" ? "low" : "high", flag, confidence: flag === "none" ? 0.6 : 0.9 };
+    const shouting = /!{3,}/.test(i.text) || /\b[A-Z]{2,}\s+[A-Z]{2,}\s+[A-Z]{2,}\b/.test(i.text);
+    return { heat: flag !== "none" || shouting ? "high" : "low", flag, confidence: flag === "none" ? 0.6 : 0.9 };
   },
 };
 

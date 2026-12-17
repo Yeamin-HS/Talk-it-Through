@@ -3,15 +3,7 @@
 import { Button } from "@/components/ui/Button";
 import { Note } from "@/components/ui/Note";
 import { Sheet } from "@/components/ui/Sheet";
-
-// D5 (spec §13): verify every number with the team before the study (spec §8.8).
-// M8 turns this into the full help directory (screen 19).
-const CONTACTS = [
-  { name: "National emergency", detail: "Police, fire, ambulance", tel: "999" },
-  { name: "Women and children violence helpline", detail: "Free, 24 hours", tel: "109" },
-  { name: "Kaan Pete Roi", detail: "Emotional support, someone to listen", tel: null },
-  { name: "Someone you trust", detail: "A counsellor, friend or family member", tel: null },
-];
+import { HelpDirectory } from "./HelpDirectory";
 
 export function HelpSheet({ open, onClose, onPause }: { open: boolean; onClose: () => void; onPause?: () => void }) {
   return (
@@ -20,21 +12,7 @@ export function HelpSheet({ open, onClose, onPause }: { open: boolean; onClose: 
         <h2 className="text-title text-ink">Help is here</h2>
         <p lang="bn" className="text-bangla-lg text-ink-2">আপনি একা নন। সাহায্য পাওয়া যায়।</p>
         <Note tone="Help">If you or someone else is in danger right now, call 999.</Note>
-        <ul className="flex flex-col divide-y divide-border rounded-2xl border border-border bg-surface">
-          {CONTACTS.map((c) => (
-            <li key={c.name} className="flex items-center gap-3 px-4 py-3">
-              <div className="min-w-0 flex-1">
-                <p className="text-body font-medium text-ink">{c.name}</p>
-                <p className="text-small text-ink-2">{c.detail}</p>
-              </div>
-              {c.tel && (
-                <a href={`tel:${c.tel}`} className="inline-flex h-10 items-center rounded-full bg-action px-4 text-body font-semibold text-action-ink">
-                  {c.tel}
-                </a>
-              )}
-            </li>
-          ))}
-        </ul>
+        <HelpDirectory />
         {onPause && (
           <Button variant="quiet" onClick={onPause}>
             Pause the session

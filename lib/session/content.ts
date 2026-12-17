@@ -242,3 +242,49 @@ export async function writePlan(sessionId: ObjectId, rev: number, text: string, 
   );
   return res.modifiedCount ? rev + 1 : null;
 }
+
+// ---------- Safety check input (M8) ----------
+
+/** This author's texts not yet safety-checked (side, answers, corrections), oldest first,
+ *  and the time of the newest one (the next check starts after it). */
+export async function uncheckedTexts(sessionId: ObjectId, authorId: ObjectId, after?: Date) {
+  const list = await (await entries())
+    .find({ sessionId, authorId, kind: { $in: ["side", "clarify_answer", "explain"] }, ...(after && { createdAt: { $gt: after } }) })
+    .sort({ createdAt: 1 })
+    .toArray();
+  return {
+    texts: list.flatMap((e) => ("text" in e && e.text ? [e.text] : [])),
+    upTo: list.at(-1)?.createdAt ?? after ?? null,
+  };
+}
+
+// ---------- Ending a session (M9, §8.3, §8.4) ----------
+
+/** Deletes the session's content. With `keepShared` (both chose to save), the shared
+ *  view (both confirmed summaries) and the plan stay, without purgeAfter; private
+ *  entries, private summaries and options always go. */
+export async function purgeSession(sessionId: ObjectId, keepShared = false) {
+  await Promise.all([
+    (await entries()).deleteMany({ sessionId }),
+    (await summaries()).deleteMany({ sessionId }),
+    (await optionSets()).deleteMany({ sessionId }),
+  ]);
+  if (keepShared) {
+    await (await shared()).updateMany({ sessionId }, { $unset: { purgeAfter: "" } });
+    await (await plans()).updateMany({ sessionId }, { $unset: { purgeAfter: "" } });
+  } else {
+    await deleteSharedContent(sessionId);
+  }
+}
+
+/** The shared view and the plan (a saved session's content). */
+export async function deleteSharedContent(sessionId: ObjectId) {
+  await (await shared()).deleteMany({ sessionId });
+  await (await plans()).deleteMany({ sessionId });
+}
+
+/** "Delete for me": this author's own private content, now. */
+export async function deleteMine(sessionId: ObjectId, authorId: ObjectId) {
+  await (await entries()).deleteMany({ sessionId, authorId });
+  await (await summaries()).deleteMany({ sessionId, authorId });
+}

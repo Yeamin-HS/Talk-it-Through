@@ -1,6 +1,6 @@
 import { requirePageUser, getCoupleCode, getPartner } from "@/lib/auth";
 import { Avatar } from "@/components/ui/Avatar";
-import { ButtonLink } from "@/components/ui/Button";
+import { Button, ButtonLink } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Chip } from "@/components/ui/Chip";
 import { Icon, IconWell } from "@/components/ui/Icon";
@@ -9,7 +9,10 @@ import { Note } from "@/components/ui/Note";
 import { WebHeader } from "@/components/ui/WebHeader";
 import { InviteCard } from "@/components/session/InviteCard";
 import { isOnline } from "@/lib/presence";
-import { findOpenSession } from "@/lib/session/store";
+import { findOpenSession, savedSessions } from "@/lib/session/store";
+import { assistantResting } from "@/lib/llm/provider";
+import { restingText } from "@/components/session/resting";
+import { topicTitle } from "@/components/session/topics";
 import { buildView } from "@/lib/session/views";
 import HomePoller from "./HomePoller";
 import { homeKey } from "@/components/session/homeKey";
@@ -18,7 +21,7 @@ import Link from "next/link";
 export const dynamic = "force-dynamic";
 
 // Home (spec §5.3, §6.2, §7.1; Figma M03/W03, and M06/W06 when the partner
-// is waiting). Saved sessions (M9) are wired up later.
+// is waiting), "Saved by both of you" (M9), and "The assistant is resting" (§9.3.5).
 
 function greeting(): string {
   // Users are in Bangladesh; the server may run in UTC.
@@ -32,10 +35,12 @@ function greeting(): string {
 
 export default async function HomePage() {
   const user = await requirePageUser();
-  const [coupleCode, partner, open] = await Promise.all([
+  const [coupleCode, partner, open, resting, saved] = await Promise.all([
     getCoupleCode(user.coupleId),
     getPartner(user),
     findOpenSession(user.coupleId),
+    assistantResting(),
+    savedSessions(user.coupleId, user._id),
   ]);
   const view = open ? await buildView(open, user._id) : null;
   const partnerOnline = view ? view.partner.presence !== "offline" : partner ? await isOnline(partner.id) : false;
@@ -96,7 +101,14 @@ export default async function HomePage() {
     ? "Start a session"
     : view.state === "waiting" && view.startedByMe
       ? "Back to the waiting room"
-      : "Join the open session";
+      : view.state === "wrap_up"
+        ? "Back to the wrap-up"
+        : "Join the open session";
+  // §9.3.5: no new session while both models' daily budgets are spent; an open one stays reachable.
+  const blocked = !view && resting;
+  const rest = resting && restingText(resting);
+  const smallCard = "flex flex-1 flex-col gap-2.5 rounded-2xl border border-border bg-surface p-4";
+  const dhakaDate = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "Asia/Dhaka" });
 
   return (
     <>
@@ -121,20 +133,41 @@ export default async function HomePage() {
               You each share your side privately first. Nothing is shared until you both confirm
               it&apos;s fair.
             </p>
-            <ButtonLink href={view ? `/session/${view.id}` : "/session/new"}>{startLabel}</ButtonLink>
+            {rest && blocked && (
+              <Note tone="Info" role="status">
+                {rest.en}
+                <span lang="bn" className="block">{rest.bn}</span>
+              </Note>
+            )}
+            {blocked ? (
+              <Button disabled>{startLabel}</Button>
+            ) : (
+              <ButtonLink href={view ? `/session/${view.id}` : "/session/new"}>{startLabel}</ButtonLink>
+            )}
           </Card>
 
           <div className="flex gap-3">
-            <Link href="/session/new?topic=plan" className="flex flex-1 flex-col gap-2.5 rounded-2xl border border-border bg-surface p-4">
-              <IconWell name="calendar-18-a-ink" size={36} bg="bg-a-soft" />
-              <p className="text-body font-medium text-ink">Plan together</p>
-              <p className="text-small text-ink-2">Trips, Eid, money, weekends</p>
-            </Link>
-            <Link href="/session/new?topic=checkin" className="flex flex-1 flex-col gap-2.5 rounded-2xl border border-border bg-surface p-4">
-              <IconWell name="heart-18-b-ink" size={36} bg="bg-b-soft" />
-              <p className="text-body font-medium text-ink">Quick check-in</p>
-              <p className="text-small text-ink-2">How are we doing this week?</p>
-            </Link>
+            {[
+              { topic: "plan", icon: "calendar-18-a-ink", bg: "bg-a-soft", title: "Plan together", text: "Trips, Eid, money, weekends" },
+              { topic: "checkin", icon: "heart-18-b-ink", bg: "bg-b-soft", title: "Quick check-in", text: "How are we doing this week?" },
+            ].map((c) => {
+              const inner = (
+                <>
+                  <IconWell name={c.icon as "calendar-18-a-ink"} size={36} bg={c.bg as "bg-a-soft"} />
+                  <p className="text-body font-medium text-ink">{c.title}</p>
+                  <p className="text-small text-ink-2">{c.text}</p>
+                </>
+              );
+              return blocked ? (
+                <div key={c.topic} aria-disabled className={`${smallCard} opacity-50`}>
+                  {inner}
+                </div>
+              ) : (
+                <Link key={c.topic} href={`/session/new?topic=${c.topic}`} className={smallCard}>
+                  {inner}
+                </Link>
+              );
+            })}
           </div>
         </div>
 
@@ -143,13 +176,43 @@ export default async function HomePage() {
           <div className="hidden lg:block">{partnerCard}</div>
           <h2 className="text-heading text-ink">Saved by both of you</h2>
           <Card>
-            <div className="flex items-center gap-3 px-4 py-3.5">
-              <IconWell name="bookmark-18-ink2" size={36} bg="bg-surface-2" />
-              <div className="flex min-w-0 flex-1 flex-col">
-                <p className="text-body font-medium text-ink">Nothing saved yet</p>
-                <p className="text-caption text-ink-3">Sessions are saved only if you both choose to.</p>
+            {saved.length === 0 ? (
+              <div className="flex items-center gap-3 px-4 py-3.5">
+                <IconWell name="bookmark-18-ink2" size={36} bg="bg-surface-2" />
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <p className="text-body font-medium text-ink">Nothing saved yet</p>
+                  <p className="text-caption text-ink-3">Sessions are saved only if you both choose to.</p>
+                </div>
               </div>
-            </div>
+            ) : (
+              <ul className="flex flex-col divide-y divide-border">
+                {saved.map((x) => {
+                  const theirs = x.participants.find((q) => !q.userId.equals(user._id));
+                  const note = theirs?.deleteBoth
+                    ? `${partner?.label ?? "Your partner"} asked to delete this`
+                    : theirs?.deletedAt
+                      ? `${partner?.label ?? "Your partner"} removed it from their list`
+                      : x.saved?.remember
+                        ? "Remembered for next time"
+                        : "Saved by both of you";
+                  return (
+                    <li key={x._id.toHexString()}>
+                      <Link href={`/session/${x._id.toHexString()}`} className="flex items-center gap-3 px-4 py-3.5">
+                        <IconWell name="bookmark-18-ink2" size={36} bg="bg-surface-2" />
+                        <div className="flex min-w-0 flex-1 flex-col">
+                          <p className="truncate text-body font-medium text-ink">{topicTitle(x.topicType)}</p>
+                          <p className="text-caption text-ink-3">
+                            {x.closedAt ? `${dhakaDate.format(x.closedAt)} · ` : ""}
+                            {note}
+                          </p>
+                        </div>
+                        <Icon name="arrow-18-ink3" />
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
           </Card>
           <Note tone="Info">
             Notifications are low by default. We won&apos;t nudge you to come back.
