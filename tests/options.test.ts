@@ -140,6 +140,27 @@ test("the plan: shared edits with revisions, both agree, any change clears agree
   assert.deepEqual(b.choice, { byMe: false, kind: "plan" }, "the last choice was A's \"Write our own plan\"");
 });
 
+test("typing at the same time: edits to different parts merge; the same words clash (409)", async () => {
+  await act(A, { type: "write_plan" });
+  const v1 = "1. Ammu day 1.\n2. Rest day 2.";
+  await act(A, { type: "plan_edit", text: v1, rev: 0 });
+  // Both start from revision 1 and save at nearly the same moment.
+  let a = await actJson(A, { type: "plan_edit", text: v1.replace("Ammu", "Ammu and Abbu"), rev: 1, base: v1 });
+  assert.equal(a.plan.rev, 2);
+  let b = await actJson(B, { type: "plan_edit", text: `${v1}\n3. Cousins day 3.`, rev: 1, base: v1 });
+  assert.deepEqual([b.plan.text, b.plan.rev], ["1. Ammu and Abbu day 1.\n2. Rest day 2.\n3. Cousins day 3.", 3], "both edits kept");
+  assert.equal((await view(A)).plan.text, b.plan.text, "A sees the merged plan");
+
+  // Both change the same words: the second save is refused, nothing is overwritten.
+  const v3 = b.plan.text;
+  a = await actJson(A, { type: "plan_edit", text: v3.replace("Rest", "Sleep in"), rev: 3, base: v3 });
+  assert.equal((await act(B, { type: "plan_edit", text: v3.replace("Rest", "Picnic"), rev: 3, base: v3 })).status, 409);
+  assert.ok((await view(B)).plan.text.includes("Sleep in"));
+  // A stale save without its base (an older client) is still refused, as before.
+  assert.equal((await act(B, { type: "plan_edit", text: "stale", rev: 3 })).status, 409);
+  assert.equal((await act(B, { type: "plan_edit", text: "x", rev: 0, base: "y".repeat(2001) })).status, 400);
+});
+
 test("skip the plan: either partner, from planning only", async () => {
   await act(A, { type: "write_plan" });
   const b = await actJson(B, { type: "skip_plan" });

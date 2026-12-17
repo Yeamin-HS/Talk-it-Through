@@ -1,61 +1,85 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
 import { Note } from "@/components/ui/Note";
 import { PillButton } from "@/components/ui/PillButton";
 import { TextArea } from "@/components/ui/TextArea";
+import { merge3, shiftCaret } from "@/lib/merge";
 import { PLAN_MAX } from "@/lib/session/machine";
 import type { SessionView } from "@/lib/session/views";
 import { ChoiceNote, StatusCard, type Act } from "./CoreBits";
 
-const SAVE_AFTER_MS = 800;
+const SAVE_AFTER_MS = 500;
 
 // Screen 15 "Planning" (spec §7.3 planning). The couple writes their own plan in one
 // shared box; the AI only tidies the wording when asked. Both tap "We agree"; any
 // change clears both agreements, so you always agree to the same text.
 //
-// Edits are saved with the plan's revision. If the partner saved in between, the
-// server refuses (409); we then show their version and keep yours one tap away.
+// Both can type at the same time. Each save names the revision (and text) it started
+// from. When the partner's changes arrive, they are merged into what I'm typing if we
+// changed different parts (lib/merge.ts; my caret stays where it was), and the server
+// merges a stale save the same way. Only when we both changed the same words do I see
+// their version, with mine one tap away.
 export function Planning({ view, act }: { view: SessionView; act: Act }) {
   const p = view.partner;
   const plan = view.plan ?? { text: "", rev: 0, lastBy: null, tidied: false };
-  const [draft, setDraft] = useState(plan.text);
-  const [base, setBase] = useState(plan.rev); // the revision `draft` was based on
-  const [dirty, setDirty] = useState(false);
-  const [mine, setMine] = useState<string | null>(null); // my text, after a clash with the partner's edit
+  const [draft, setDraftState] = useState(plan.text);
+  const [base, setBase] = useState({ text: plan.text, rev: plan.rev }); // the server version my draft started from
+  const [mine, setMine] = useState<string | null>(null); // my text, after a real clash with the partner's edit
   const [busy, setBusy] = useState<"save" | "tidy" | "agree" | null>(null);
   const [tidyBreak, setTidyBreak] = useState(false);
-  const expect = useRef<{ rev: number; text: string } | null>(null); // my save in flight
+  const draftRef = useRef(plan.text);
+  const sent = useRef<string | null>(null); // the text of my save in flight
+  const box = useRef<HTMLTextAreaElement>(null);
+  const caret = useRef<number | null>(null);
+  const dirty = draft !== base.text;
 
-  // A new revision arrived from the server.
+  function setDraft(text: string) {
+    draftRef.current = text;
+    setDraftState(text);
+  }
+
+  // A newer revision arrived (the partner's edit, my own save's answer, or a tidy).
   useEffect(() => {
-    if (plan.rev === base) return;
-    const own = expect.current?.rev === plan.rev;
-    if (own) {
-      setBase(plan.rev);
-      setDirty((d) => d && draft !== expect.current?.text);
-    } else if (dirty) {
-      setMine(draft); // the partner changed it while I was typing
-      setDraft(plan.text);
-      setBase(plan.rev);
-      setDirty(false);
-    } else {
-      setDraft(plan.text);
-      setBase(plan.rev);
+    if (busy === "save" || plan.rev <= base.rev) return; // wait for my save; ignore older answers
+    const from = sent.current ?? base.text; // what my draft was based on, as the server saw it
+    sent.current = null;
+    const d = draftRef.current;
+    let next = plan.text;
+    let clash = false;
+    if (d !== from) {
+      const merged = merge3(from, d, plan.text);
+      if (merged === null) {
+        setMine(d); // we both changed the same words
+        clash = true;
+      } else next = merged;
     }
-    expect.current = null;
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- react to new revisions only
-  }, [plan.rev]);
+    // Replacing a textarea's value moves the caret to the end; keep it where I was typing.
+    const el = box.current;
+    if (!clash && next !== d && el && document.activeElement === el) {
+      caret.current = shiftCaret(from, d, plan.text, el.selectionStart);
+    }
+    setBase({ text: plan.text, rev: plan.rev });
+    setDraft(next);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- react to new revisions (and to my save finishing)
+  }, [plan.rev, busy]);
+
+  // Keep my caret where it was when the partner's text is merged in.
+  useLayoutEffect(() => {
+    if (caret.current === null || !box.current) return;
+    box.current.setSelectionRange(caret.current, caret.current);
+    caret.current = null;
+  }, [draft]);
 
   // Save shortly after typing stops.
   useEffect(() => {
     if (!dirty || busy) return;
     const t = setTimeout(async () => {
       setBusy("save");
-      expect.current = { rev: base + 1, text: draft };
-      if (!(await act({ type: "plan_edit", text: draft, rev: base }))) expect.current = null;
+      sent.current = draft;
+      if (!(await act({ type: "plan_edit", text: draft, rev: base.rev, base: base.text }))) sent.current = null;
       setBusy(null);
     }, SAVE_AFTER_MS);
     return () => clearTimeout(t);
@@ -63,7 +87,6 @@ export function Planning({ view, act }: { view: SessionView; act: Act }) {
 
   function type(text: string) {
     setDraft(text);
-    setDirty(true);
   }
 
   async function tidy() {
@@ -109,6 +132,7 @@ export function Planning({ view, act }: { view: SessionView; act: Act }) {
         </div>
         <TextArea
           id="our-plan"
+          ref={box}
           shared
           value={draft}
           onChange={(e) => type(e.target.value)}
@@ -134,7 +158,6 @@ export function Planning({ view, act }: { view: SessionView; act: Act }) {
               variant="secondary"
               onClick={() => {
                 setDraft(mine);
-                setDirty(true);
                 setMine(null);
               }}
             >

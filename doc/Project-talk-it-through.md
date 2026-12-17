@@ -20,7 +20,7 @@
 | M8 | Calm and safety: heat check, safety stop, help | ✅ done | 2026-12-17: `safety.test.ts` 7/7: a cue stops the session, and only the writer sees help (19). The partner sees "paused" (23), and nothing in their data names the reason. With the AI down, the keyword screen still stops the session, and nothing moves past telling unchecked. Cues in answers and own edits are caught too. A high-heat pause suggestion goes to the writer only. Home shows "resting" and Start is refused (503). The `llm.test.ts` resting test also passes. Screens 19, 23 and the heat card were checked at 390 and 1280. |
 | M9 | Wrap-up: save, forget, delete, purge | ✅ done | 2026-12-17: `wrapup.test.ts` 8/8: without a joint save every content document is deleted at close (DR6), and a full session makes 11 AI calls. Both must choose save or remember. Saved sessions keep only the shared summaries and plan, with no TTL. Delete for me and Delete for both work in wrap-up and on saved sessions, Forget this works, the partner is told of every change, and the time rules hold. `privacy.test.ts` now runs through to the close. Screen 16, the saved session and the Home list were checked at 390 and 1280. 2026-12-18: the rest of the wrap-up. Finish now leads to the micro-survey (17), and "Remember for next time" now feeds the next session's shared steps until either partner forgets it (T5, G12). `wrapup.test.ts` is now 10/10. |
 | M10 | Voice, plan-together mode, About-me notes | ✅ done | 2026-12-18: plan-together mode: each partner lists ideas privately, then one `plan_overlap` call gives screen 22, and either partner can start from the suggestion or write their own. Voice: "Hold to speak" sends the recording once to the transcribe model, and it is never stored. Settings (screen 21): language, tone with a preview, About-me notes, notifications, and "Remember past sessions", needed by both for memory. `plan.test.ts` 6/6, `voice.test.ts` 4/4, `settings.test.ts` 3/3, `llm.test.ts` 13/13, `machine.test.ts` 16/16; privacy extended to About-me. Hold to speak was checked in headless Chrome with a fake microphone. **Still to check on a real Android phone (DR4).** Screens 08, 21 and 22 were checked at 390 and 1280. |
-| M11 | Research logging, micro-survey, CSV export | ⬜ todo | |
+| M11 | Research logging, micro-survey, CSV export | ✅ done | 2026-12-18: every §11 item is logged with no content: login, waiting-room timing, every state transition, taps and counts, pause / leave / resume. `GET /api/admin/export` returns events or surveys as CSV by couple code and role, reads only those two collections, and has a token gate and formula-injection protection. The micro-survey was built in M9. `research.test.ts` 4/4; `npm test` 114/114. Also fixed: simultaneous typing in the shared plan now merges (`lib/merge.ts`, `merge.test.ts` 6/6, two-browser check 6/6). |
 | M12 | Polish and pilot checklist | ⬜ todo | |
 
 Legend: ⬜ todo · 🟨 in progress · ✅ done (acceptance checks pass) · ⛔ blocked (write why)
@@ -332,6 +332,8 @@ sharedViews:  { _id, sessionId, confirmedSummaries: {A, B, editedA, editedB},
 optionSets:   { _id, sessionId, options: [{title, why, asksOfA, asksOfB}], suggestion?: {suggestion, reasoning, caveats},
                 forB?, suggestionForB?, createdAt, purgeAfter }   // B's language/tone when it differs (DR8)
 plans:        { _id, sessionId, text, rev, updatedBy?: "A"|"B", tidied?, updatedAt, purgeAfter }
+                // an edit sends { text, rev, base }: if the partner saved meanwhile, edits to different
+                // parts are merged (lib/merge.ts, also live in the open editor); the same words → 409
                 // agreement is participants[].planAgreedAt; an edit must name `rev` and clears both agreements
 
 // RESEARCH (no content) — §11
@@ -481,7 +483,21 @@ Review by hand that the meaning is preserved, the script is mirrored and there's
 
 **End of week (outside the app):** SUS plus a short interview on reasons to continue or stop.
 
-**Export:** `GET /api/admin/export?token=…` returns events and surveys as CSV, keyed by couple code and role. It never touches content collections.
+**Event names (M11):**
+- **Account:** `login`, `login_failed {reason}`, `consent_given`, `logout`
+- **Waiting room:** `session_started {topic, note}`, `joined {msToJoin}`, `session_cancelled {reason, msWaited}`, and `transition {from, to}` for every state change
+- **Steps:** `check_in {cooldown}` (never the rating), `side_submitted {inputMode, kind}`, `voice_transcribed`, `put_into_words`, `clarify_answer {index, skipped}`, `summary_accept` / `summary_edit` / `summary_explain {reasons}` / `summary_reopen`, `something_missing`, `fair`, `want_options {taps}`, `want_suggestion {taps}`
+- **Plan:** `choice {kind}`, `plan_edit {tidied, merged}`, `plan_clash`, `plan_agree`
+- **Pauses:** `pause {kind, during}`, `leave`, `ready`, `resume {to, after, pausedMs}`
+- **Calm and safety:** `heat_suggested` / `heat_accepted` / `heat_dismissed`, `safety_stop {source}`
+- **Wrap-up and memory:** `save_choice`, `delete_me`, `delete_both`, `forget`, `finish`, `session_closed {saved}`, `survey_submitted` / `survey_skipped`, `memory_used`, `settings_changed {field, value}`
+- **AI:** `llm_call`, `llm_429`, `llm_fallback`, `llm_budget_skip`, `llm_unavailable`
+- **Export:** `admin_export`
+
+**Export:** `GET /api/admin/export?token=…&table=events|surveys[&couple=C01][&since=YYYY-MM-DD]`, or the token as `Authorization: Bearer …`.
+- It returns events or surveys as CSV, keyed by couple code and role. It never touches content collections (`lib/research/export.ts` reads only `events` and `surveys`).
+- Without the right token (`ADMIN_EXPORT_TOKEN`, 16+ characters, compared in constant time) it answers 404.
+- Cells that start with = + - @ get a leading ', so a spreadsheet never runs them as formulas. The file starts with a UTF-8 BOM, so Excel shows Bangla correctly.
 
 ---
 

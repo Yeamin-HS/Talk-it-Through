@@ -32,6 +32,7 @@ import type { SessionView } from "@/lib/session/views";
 import WaitingRoom from "./WaitingRoom";
 
 const POLL_MS = 2_000; // §5.2
+const PLAN_POLL_MS = 1_000; // while writing the plan together, so each other's typing shows up quickly
 const HEARTBEAT_MS = 10_000; // §7.2
 
 type Unchanged = { unchanged: true; version: number; presence: SessionView["partner"]["presence"]; away: boolean };
@@ -62,14 +63,18 @@ export default function SessionRoom({
       if (res.ok) {
         const data: SessionView | Unchanged = await res.json();
         setView((v) =>
-          "unchanged" in data ? { ...v, partner: { ...v.partner, presence: data.presence, away: data.away } } : data,
+          "unchanged" in data
+            ? { ...v, partner: { ...v.partner, presence: data.presence, away: data.away } }
+            : data.version < v.version
+              ? v // an older answer (sent before my last action) never replaces a newer view
+              : data,
         );
         setMisses(0);
         return;
       }
     } catch {}
     setMisses((m) => m + 1);
-  }, POLL_MS, live);
+  }, view.state === "planning" ? PLAN_POLL_MS : POLL_MS, live);
 
   usePoll(async () => {
     await fetch(`/api/session/${view.id}/heartbeat`, { method: "POST" }).catch(() => {});

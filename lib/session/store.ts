@@ -9,6 +9,7 @@ import { getCoupleCode, type Role, type UserDoc } from "@/lib/auth";
 import { logEvent } from "@/lib/log/events";
 import { screenText } from "@/lib/safety/keywords";
 import { bothRememberPast } from "@/lib/settings";
+import { merge3 } from "@/lib/merge";
 import {
   addEntry, deleteMine, deleteSharedContent, deleteSharedView, editSummaryText, purgeSession, readIdeaOverlap, readPlan,
   setSummaryConfirmed, startPlan, writePlan,
@@ -19,6 +20,7 @@ import {
   AUTO_PAUSE_MS,
   CONTENT_TTL_MS,
   HIGH_TENSION,
+  PLAN_MAX,
   WRAP_UP_TIMEOUT_MS,
   canTransition,
   WAIT_TIMEOUT_MS,
@@ -100,21 +102,32 @@ export async function getSession(id: ObjectId): Promise<SessionDoc | null> {
   return (await sessions()).findOne({ _id: id });
 }
 
-/** Moves `from → to` if the state is still `from`. Bumps version. */
+/** Moves `from → to` if the state is still `from`. Bumps version. Every state change of a
+ *  live session goes through here (or cancel / safety stop), so each is logged once (§11). */
 async function move(s: SessionDoc, to: SessionState, set: Record<string, unknown> = {}, unset: Record<string, ""> = {}) {
   if (to === "wrap_up" && !s.wrapUpAt) set = { wrapUpAt: new Date(), ...set }; // starts the 10-minute wrap-up clock
-  return (await sessions()).findOneAndUpdate(
+  const moved = await (await sessions()).findOneAndUpdate(
     { _id: s._id, state: s.state },
     { $set: { state: to, ...set }, $inc: { version: 1 }, ...(Object.keys(unset).length && { $unset: unset }) },
     { returnDocument: "after" },
   );
+  if (moved) await logEvent("transition", ctxOf(s), { topic: s.topicType }, { from: s.state, to });
+  return moved;
 }
 
 /** active → paused. Remembers where to come back to and clears "I'm ready". */
 export async function pauseSession(s: SessionDoc, by: ObjectId, kind: PauseKind) {
   if (!checkTransition(s, "paused").ok) return null;
   const clearReady = Object.fromEntries(s.participants.map((_, i) => [`participants.${i}.readyAt`, ""] as const));
-  return move(s, "paused", { prevState: s.state, pause: { by, kind, at: new Date() } }, clearReady);
+  const paused = await move(s, "paused", { prevState: s.state, pause: { by, kind, at: new Date() } }, clearReady);
+  if (paused) await logEvent("pause", ctxOf(s, by), { kind, during: s.state }); // kind: pause | cooldown | leave | offline | assistant
+  return paused;
+}
+
+/** Logs a partner's action once it went through (§11: counts, never content). */
+async function logged(r: ActionResult, s: SessionDoc, userId: ObjectId, event: string, meta: Record<string, unknown> = {}) {
+  if (r.status === "ok") await logEvent(event, ctxOf(s, userId), meta);
+  return r;
 }
 
 const ctxOf = (s: SessionDoc, userId?: ObjectId) => ({
@@ -160,6 +173,7 @@ export async function safetyStop(s: SessionDoc, by: ObjectId, source: "ai" | "ke
   );
   if (!stopped) return null;
   await purgeSession(s._id);
+  await logEvent("transition", ctxOf(s), { topic: s.topicType }, { from: s.state, to: "safety_stop" });
   await logEvent("safety_stop", ctxOf(s, by), { source }, { from: s.state, to: "safety_stop" });
   return stopped;
 }
@@ -196,6 +210,7 @@ async function step(s: SessionDoc, now: number): Promise<SessionDoc | null> {
 
   if (s.state === "paused" && s.prevState && checkTransition(s, s.prevState, now).ok) {
     const clearReady = Object.fromEntries(s.participants.map((_, i) => [`participants.${i}.readyAt`, ""] as const));
+    if (s.pause) await logEvent("resume", ctxOf(s), { to: s.prevState, after: s.pause.kind, pausedMs: now - s.pause.at.getTime() });
     return (await move(s, s.prevState, {}, { prevState: "", pause: "", ...clearReady })) ?? reread();
   }
 
@@ -270,6 +285,7 @@ export async function startSession(
   };
   try {
     await (await sessions()).insertOne(doc);
+    await logEvent("session_started", ctxOf(doc, user._id), { topic: topicType, note: !!note });
     return { status: "ok", session: doc };
   } catch (err) {
     if (err instanceof MongoServerError && err.code === 11000) {
@@ -294,10 +310,12 @@ export async function heartbeat(s: SessionDoc, userId: ObjectId): Promise<Sessio
 export async function join(s: SessionDoc, userId: ObjectId): Promise<SessionDoc> {
   if (s.state !== "waiting") return s;
   const now = new Date();
-  await (await sessions()).updateOne(
+  const joined = await (await sessions()).updateOne(
     { _id: s._id, state: "waiting", participants: { $elemMatch: { userId, joinedAt: { $exists: false } } } },
     { $set: { "participants.$.joinedAt": now, "participants.$.lastSeenAt": now }, $inc: { version: 1 } },
   );
+  // Waiting-room time-to-join (§11).
+  if (joined.modifiedCount) await logEvent("joined", ctxOf(s, userId), { msToJoin: now.getTime() - s.createdAt.getTime() });
   await (await sessions()).updateOne(
     { _id: s._id, "participants.userId": userId },
     { $set: { "participants.$.lastSeenAt": now } },
@@ -306,9 +324,9 @@ export async function join(s: SessionDoc, userId: ObjectId): Promise<SessionDoc>
 }
 
 /** waiting → cancelled. Removes the note (no content kept, §8.3). */
-async function cancelIfWaiting(id: ObjectId, reason: CancelReason): Promise<SessionDoc | null> {
+async function cancelIfWaiting(id: ObjectId, reason: CancelReason, by?: ObjectId): Promise<SessionDoc | null> {
   if (!canTransition("waiting", "cancelled")) return null;
-  return (await sessions()).findOneAndUpdate(
+  const done = await (await sessions()).findOneAndUpdate(
     { _id: id, state: "waiting" },
     {
       $set: { state: "cancelled", cancelReason: reason, closedAt: new Date() },
@@ -317,6 +335,11 @@ async function cancelIfWaiting(id: ObjectId, reason: CancelReason): Promise<Sess
     },
     { returnDocument: "after" },
   );
+  if (done) {
+    await logEvent("transition", ctxOf(done), { topic: done.topicType }, { from: "waiting", to: "cancelled" });
+    await logEvent("session_cancelled", ctxOf(done, by), { reason, msWaited: Date.now() - done.createdAt.getTime() });
+  }
+  return done;
 }
 
 export type CancelResult = { status: "ok"; session: SessionDoc } | { status: "not_allowed" };
@@ -329,7 +352,7 @@ export async function cancel(
 ): Promise<CancelResult> {
   const isStarter = s.startedBy.equals(userId);
   if (s.state !== "waiting" || (reason === "cancel") !== isStarter) return { status: "not_allowed" };
-  const done = await cancelIfWaiting(s._id, reason);
+  const done = await cancelIfWaiting(s._id, reason, userId);
   return done ? { status: "ok", session: done } : { status: "not_allowed" };
 }
 
@@ -353,6 +376,7 @@ export async function checkIn(s: SessionDoc, userId: ObjectId, rating: number, c
     { returnDocument: "after" },
   );
   if (!updated) return { status: "not_allowed", reason: "changed" };
+  await logEvent("check_in", ctxOf(s, userId), { cooldown }); // never the rating (private to its author)
   if (cooldown) {
     const paused = await pauseSession(updated, userId, "cooldown");
     if (paused) return { status: "ok", session: paused };
@@ -380,6 +404,7 @@ export async function leave(s: SessionDoc, userId: ObjectId): Promise<ActionResu
       { $set: { pause: { by: userId, kind: "leave", at: s.pause?.at ?? new Date() } }, $unset: { [`participants.${i}.readyAt`]: "" }, $inc: { version: 1 } },
       { returnDocument: "after" },
     );
+    if (updated) await logEvent("leave", ctxOf(s, userId), { while: "paused" });
     return updated ? { status: "ok", session: updated } : { status: "not_allowed", reason: "changed" };
   }
   return { status: "not_allowed", reason: "not_active" };
@@ -396,6 +421,7 @@ export async function ready(s: SessionDoc, userId: ObjectId): Promise<ActionResu
     { returnDocument: "after" },
   );
   if (!updated) return { status: "not_allowed", reason: "changed" };
+  await logEvent("ready", ctxOf(s, userId), { kind: s.pause?.kind ?? null });
   return { status: "ok", session: await refresh(updated) };
 }
 
@@ -456,7 +482,7 @@ export async function answerQuestion(s: SessionDoc, userId: ObjectId, index: num
   if (p.clarifiedAt || index !== done || index >= (p.questionCount ?? 0)) return { status: "not_allowed", reason: "wrong_question" };
   await addEntry(s._id, userId, { kind: "clarify_answer", index, text });
   const last = done + 1 >= (p.questionCount ?? 0);
-  return update(
+  return logged(await update(
     s,
     { [`participants.${g.i}.answeredCount`]: p.answeredCount ?? { $exists: false } },
     // The answers are safety-checked together, once the last one is in (one call, §9.2).
@@ -466,7 +492,7 @@ export async function answerQuestion(s: SessionDoc, userId: ObjectId, index: num
         ...(last && { [`participants.${g.i}.clarifiedAt`]: new Date(), [`participants.${g.i}.checkDueAt`]: new Date() }),
       },
     },
-  );
+  ), s, userId, "clarify_answer", { index, skipped: text === null });
 }
 
 /** reviewing_own: my summary is ready, not being rewritten, not yet confirmed. */
@@ -489,7 +515,7 @@ export async function acceptSummary(s: SessionDoc, userId: ObjectId): Promise<Ac
   const g = reviewGate(s, userId);
   if ("error" in g) return { status: "not_allowed", reason: g.error };
   await setSummaryConfirmed(s._id, userId, true);
-  return update(s, editable(g.i), { $set: { [`participants.${g.i}.ownConfirmedAt`]: new Date() } });
+  return logged(await update(s, editable(g.i), { $set: { [`participants.${g.i}.ownConfirmedAt`]: new Date() } }), s, userId, "summary_accept");
 }
 
 /** "Edit myself": replaces the summary text; it stays private until confirmed. */
@@ -499,7 +525,7 @@ export async function editSummary(s: SessionDoc, userId: ObjectId, text: string)
   const stop = await stopIfFlagged(s, userId, text);
   if (stop) return stop;
   await editSummaryText(s._id, userId, text);
-  return update(s, editable(g.i), {});
+  return logged(await update(s, editable(g.i), {}), s, userId, "summary_edit");
 }
 
 /** "Explain to the AI": saves the correction, then the AI rewrites (rewrite_own). */
@@ -507,9 +533,12 @@ export async function explainSummary(s: SessionDoc, userId: ObjectId, text: stri
   const g = reviewGate(s, userId);
   if ("error" in g) return { status: "not_allowed", reason: g.error };
   await addEntry(s._id, userId, { kind: "explain", text, reasons });
-  return update(s, editable(g.i), {
-    $set: { [`participants.${g.i}.rewriting`]: true, [`participants.${g.i}.checkDueAt`]: new Date() },
-  });
+  return logged(
+    await update(s, editable(g.i), {
+      $set: { [`participants.${g.i}.rewriting`]: true, [`participants.${g.i}.checkDueAt`]: new Date() },
+    }),
+    s, userId, "summary_explain", { reasons },
+  );
 }
 
 /** "Change my summary" while waiting for the partner to confirm. */
@@ -518,9 +547,12 @@ export async function reopenSummary(s: SessionDoc, userId: ObjectId): Promise<Ac
   if ("error" in g) return { status: "not_allowed", reason: g.error };
   if (!s.participants[g.i].ownConfirmedAt || s.sharedAt) return { status: "not_allowed", reason: "not_confirmed" };
   await setSummaryConfirmed(s._id, userId, false);
-  return update(s, { [`participants.${g.i}.ownConfirmedAt`]: { $exists: true }, sharedAt: { $exists: false } }, {
-    $unset: { [`participants.${g.i}.ownConfirmedAt`]: "" },
-  });
+  return logged(
+    await update(s, { [`participants.${g.i}.ownConfirmedAt`]: { $exists: true }, sharedAt: { $exists: false } }, {
+      $unset: { [`participants.${g.i}.ownConfirmedAt`]: "" },
+    }),
+    s, userId, "summary_reopen",
+  );
 }
 
 /** shared_review: "This is fair". */
@@ -528,7 +560,10 @@ export async function markFair(s: SessionDoc, userId: ObjectId): Promise<ActionR
   const g = gate(s, userId, "shared_review");
   if ("error" in g) return { status: "not_allowed", reason: g.error };
   if (s.participants[g.i].fairAt) return { status: "not_allowed", reason: "already_fair" };
-  return update(s, { [`participants.${g.i}.fairAt`]: { $exists: false } }, { $set: { [`participants.${g.i}.fairAt`]: new Date() } });
+  return logged(
+    await update(s, { [`participants.${g.i}.fairAt`]: { $exists: false } }, { $set: { [`participants.${g.i}.fairAt`]: new Date() } }),
+    s, userId, "fair",
+  );
 }
 
 /** shared_review: "Something's missing" sends only this partner back to their own
@@ -547,6 +582,7 @@ export async function somethingMissing(s: SessionDoc, userId: ObjectId): Promise
   if (!moved) return { status: "not_allowed", reason: "changed" };
   await setSummaryConfirmed(s._id, userId, false);
   await deleteSharedView(s._id);
+  await logEvent("something_missing", ctxOf(s, userId));
   return { status: "ok", session: moved };
 }
 
@@ -558,7 +594,11 @@ export async function wantOptions(s: SessionDoc, userId: ObjectId): Promise<Acti
   if ("error" in g) return { status: "not_allowed", reason: g.error };
   const p = s.participants[g.i];
   if (!p.fairAt || p.wantsOptions) return { status: "not_allowed", reason: "fair_first" };
-  return update(s, { [`participants.${g.i}.fairAt`]: { $exists: true } }, { $set: { [`participants.${g.i}.wantsOptions`]: true } });
+  const taps = 1 + s.participants.filter((x, i) => i !== g.i && x.wantsOptions).length;
+  return logged(
+    await update(s, { [`participants.${g.i}.fairAt`]: { $exists: true } }, { $set: { [`participants.${g.i}.wantsOptions`]: true } }),
+    s, userId, "want_options", { taps },
+  );
 }
 
 /** "Suggest one": needs both partners (T2), and the options must be there. */
@@ -566,7 +606,11 @@ export async function wantSuggestion(s: SessionDoc, userId: ObjectId): Promise<A
   const g = gate(s, userId, "options_shown");
   if ("error" in g) return { status: "not_allowed", reason: g.error };
   if (!s.optionsAt || s.participants[g.i].wantsSuggestion) return { status: "not_allowed", reason: "no_options_yet" };
-  return update(s, { optionsAt: { $exists: true } }, { $set: { [`participants.${g.i}.wantsSuggestion`]: true } });
+  const taps = 1 + s.participants.filter((x, i) => i !== g.i && x.wantsSuggestion).length;
+  return logged(
+    await update(s, { optionsAt: { $exists: true } }, { $set: { [`participants.${g.i}.wantsSuggestion`]: true } }),
+    s, userId, "want_suggestion", { taps },
+  );
 }
 
 const CHOICE_TARGET: Record<Choice, SessionState> = { plan: "planning", done: "wrap_up", skip_plan: "wrap_up", suggested: "planning" };
@@ -588,6 +632,7 @@ export async function choose(s: SessionDoc, userId: ObjectId, kind: Choice): Pro
     await startPlan(s._id, overlap.suggestedPlan);
   } else if (to === "planning") await startPlan(s._id);
   const moved = await move(s, to, { choice: { by: userId, kind, at: new Date() }, ...(kind === "skip_plan" && { planSkipped: true }) });
+  if (moved) await logEvent("choice", ctxOf(s, userId), { kind, from: s.state });
   return moved ? { status: "ok", session: moved } : { status: "not_allowed", reason: "changed" };
 }
 
@@ -595,15 +640,37 @@ export async function choose(s: SessionDoc, userId: ObjectId, kind: Choice): Pro
 const clearAgreed = (s: SessionDoc) =>
   Object.fromEntries(s.participants.map((_, i) => [`participants.${i}.planAgreedAt`, ""] as const));
 
-/** Saves the shared plan if nobody changed it since `rev` (else "changed": reload and merge). */
-export async function editPlan(s: SessionDoc, userId: ObjectId, rev: number, text: string, tidied = false): Promise<ActionResult> {
+/** Saves the shared plan if nobody changed it since `rev`. If the partner saved in between
+ *  and the editor sent `base` (the text its edit started from), the two edits are merged
+ *  when they touch different parts (lib/merge.ts); only a real clash is refused (409). */
+export async function editPlan(
+  s: SessionDoc,
+  userId: ObjectId,
+  rev: number,
+  text: string,
+  tidied = false,
+  base?: string,
+): Promise<ActionResult> {
   const g = gate(s, userId, "planning");
   if ("error" in g) return { status: "not_allowed", reason: g.error };
   const stop = await stopIfFlagged(s, userId, text);
   if (stop) return stop;
-  const saved = await writePlan(s._id, rev, text, s.participants[g.i].role, tidied);
-  if (saved === null) return { status: "not_allowed", reason: "plan_changed" };
-  return update(s, {}, { $unset: clearAgreed(s) });
+  const role = s.participants[g.i].role;
+  let saved = await writePlan(s._id, rev, text, role, tidied);
+  const merged = saved === null;
+  // Stale: merge with what's there now (a few tries, in case the partner saves again meanwhile).
+  for (let tries = 0; saved === null && base !== undefined && tries < 3; tries++) {
+    const current = await readPlan(s._id);
+    if (!current) break;
+    const result = merge3(base, text, current.text);
+    if (result === null || result.length > PLAN_MAX) break;
+    saved = await writePlan(s._id, current.rev, result, role, false);
+  }
+  if (saved === null) {
+    if (base !== undefined) await logEvent("plan_clash", ctxOf(s, userId)); // both changed the same words
+    return { status: "not_allowed", reason: "plan_changed" };
+  }
+  return logged(await update(s, {}, { $unset: clearAgreed(s) }), s, userId, "plan_edit", { tidied, merged });
 }
 
 /** "We agree" with the plan at revision `rev`, the one this partner is looking at. */
@@ -621,7 +688,7 @@ export async function agreePlan(s: SessionDoc, userId: ObjectId, rev: number): P
     await (await sessions()).updateOne({ _id: s._id, state: "planning" }, { $unset: { [key]: "" }, $inc: { version: 1 } });
     return { status: "not_allowed", reason: "plan_changed" };
   }
-  return r;
+  return logged(r, s, userId, "plan_agree");
 }
 
 // ---------- Calm and safety (M8) ----------
@@ -688,7 +755,9 @@ export async function setSaveChoice(s: SessionDoc, userId: ObjectId, choice: Sav
 export async function finish(s: SessionDoc, userId: ObjectId): Promise<ActionResult> {
   const g = wrapGate(s, userId);
   if ("error" in g) return { status: "not_allowed", reason: g.error };
-  return update(s, notFinished(g.i), { $set: { [`participants.${g.i}.doneAt`]: new Date() } });
+  return logged(await update(s, notFinished(g.i), { $set: { [`participants.${g.i}.doneAt`]: new Date() } }), s, userId, "finish", {
+    saveChoice: s.participants[g.i].saveChoice ?? "none",
+  });
 }
 
 /** Both deleted a saved session for themselves, or both asked to delete it: it's gone. */

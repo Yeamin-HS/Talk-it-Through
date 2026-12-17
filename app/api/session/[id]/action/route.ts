@@ -11,6 +11,7 @@ import {
   type SessionDoc,
 } from "@/lib/session/store";
 import { buildView } from "@/lib/session/views";
+import { logEvent } from "@/lib/log/events";
 import type { UserDoc } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
@@ -28,7 +29,7 @@ export const dynamic = "force-dynamic";
 //   options_shown: want_suggestion (both, T2)
 //   shared_review (both fair) / options / suggestion: write_plan | take_it_from_here (either, T3)
 //   shared_review, plan-together mode (either, T3): use_suggested_plan | write_plan
-//   planning: plan_edit { text, rev } | plan_agree { rev } | plan_tidy { rev } | skip_plan
+//   planning: plan_edit { text, rev, base? } | plan_agree { rev } | plan_tidy { rev } | skip_plan
 //   active, after a high-heat entry (writer only): heat_pause | heat_dismiss
 //   wrap_up: save_choice { choice } | delete_me | delete_both | finish
 //   closed and saved: delete_me | delete_both | forget
@@ -56,7 +57,13 @@ const Body = z.discriminatedUnion("type", [
   z.object({ type: z.literal("write_plan") }),
   z.object({ type: z.literal("take_it_from_here") }),
   z.object({ type: z.literal("skip_plan") }),
-  z.object({ type: z.literal("plan_edit"), text: z.string().max(PLAN_MAX), rev: z.number().int().min(0) }),
+  // `base`: the text this edit started from, so a stale edit can be merged with the partner's (lib/merge.ts).
+  z.object({
+    type: z.literal("plan_edit"),
+    text: z.string().max(PLAN_MAX),
+    rev: z.number().int().min(0),
+    base: z.string().max(PLAN_MAX).optional(),
+  }),
   z.object({ type: z.literal("plan_agree"), rev: z.number().int().min(0) }),
   z.object({ type: z.literal("plan_tidy"), rev: z.number().int().min(0) }),
   z.object({ type: z.literal("heat_pause") }),
@@ -136,7 +143,7 @@ function run(s: SessionDoc, user: UserDoc, a: Exclude<Action, { type: "put_into_
     case "skip_plan":
       return choose(s, id, "skip_plan");
     case "plan_edit":
-      return editPlan(s, id, a.rev, a.text);
+      return editPlan(s, id, a.rev, a.text, false, a.base);
     case "plan_agree":
       return agreePlan(s, id, a.rev);
     case "heat_pause":
@@ -184,7 +191,9 @@ async function putIntoWords(s: SessionDoc, user: UserDoc, draft: string) {
   if (s.state !== "telling" || !me || me.submittedAt) return json({ error: "not_allowed" }, 409);
   try {
     const reader = { language: user.settings?.outputLanguage ?? "mixed", tone: user.settings?.tone ?? "friend" };
-    const out = await callLLM("put_into_words", { topic: s.topicType, draft, reader }, { sessionId: s._id, coupleId: s.coupleId, role: user.role });
+    const ctx = { sessionId: s._id, coupleId: s.coupleId, role: user.role };
+    const out = await callLLM("put_into_words", { topic: s.topicType, draft, reader }, ctx);
+    await logEvent("put_into_words", ctx); // used, never the text
     return json({ rewritten: out.rewritten });
   } catch (err) {
     if (err instanceof LlmUnavailable) return json({ error: "assistant_break" }, 503);

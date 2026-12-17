@@ -9,7 +9,7 @@
 
 ## 🟨 Now
 
-Nothing in progress. **M10 is done**: plan-together mode (22), voice input ("Hold to speak"), About-me notes and the full Settings page (21). All three of the course's user tasks (§1) now run end to end (in mock mode). **M11 is next.** UI follows `design/DESIGN.md` + `design/screens/` (see "Design" below).
+Nothing in progress. **M11 is done**: every §11 event is logged (no content), and the research team can download events and surveys as CSV. Also fixed: **typing in the shared plan at the same time now merges** instead of overwriting. **M12 (polish and pilot checklist) is next.** UI follows `design/DESIGN.md` + `design/screens/` (see "Design" below).
 
 ## ✅ Done
 
@@ -26,6 +26,7 @@ Nothing in progress. **M10 is done**: plan-together mode (22), voice input ("Hol
 | M8 | Calm and safety: heat check, safety stop, help | 2026-12-17 | See below |
 | M9 | Wrap-up: save, forget, delete, purge | 2026-12-17 | See below (survey and memory: 2026-12-18) |
 | M10 | Voice, plan-together mode, About-me notes, settings | 2026-12-18 | See below |
+| M11 | Research logging, CSV export | 2026-12-18 | See below (plus the shared-plan typing fix) |
 
 **M1 details**
 - Next.js 16 (App Router, TypeScript) + Tailwind 4, set up by hand (no create-next-app)
@@ -419,12 +420,52 @@ Nothing in progress. **M10 is done**: plan-together mode (22), voice input ("Hol
 - ✅ Screens 08, 08 (ideas), 21 and 22 were rendered at 390 and 1280, and compared with M08, M21/W21 and M22/W22.
 - ✅ `npm test`: 102/103 in the full run. The one failure was stale test data: settings events from an earlier run, which have no `sessionId`, so cleanup missed them. `tests/helpers.ts` now also removes events by couple code, and `test:settings` then passed 3/3 twice in a row. `tsc` and `next build` pass.
 
+**Fix (2026-12-18): typing in the shared plan at the same time (screen 15)**
+- **The problem:** each save sent the whole text with a revision. If the partner had saved in between, the save was refused, and the box was replaced by the partner's version behind "Use my version / Keep theirs". With both typing, that happened all the time, so the two screens never showed one plan. Updates also took about 3 s.
+- **Now:**
+  - `lib/merge.ts` is a small three-way merge (each side's change = the region between the common prefix and suffix).
+  - A save sends `{ text, rev, base }`. If the partner saved meanwhile, the server merges edits to different parts (up to 3 tries) and refuses only a real clash, when both changed the same words (409, logged as `plan_clash`).
+  - In the browser, the partner's saved changes are merged into the open editor while I type, and my caret stays where it was (`shiftCaret`).
+  - It saves 0.5 s after typing stops, and polls every 1 s during planning.
+  - An older poll answer never replaces a newer view. "Use my version / Keep theirs" remains for real clashes only.
+- **Checks:**
+  - `merge.test.ts` 6/6, with Bangla and Banglish.
+  - `options.test.ts` 7/7: a new test where both partners save from the same revision, different parts are merged, the same words get 409, and a stale save without its base is still refused.
+  - **Two Chrome browsers typing at the same time** (one at the start, one at the end, with pauses so saves happen mid-typing, about 9 saves per run): both boxes and the server ended with the identical, complete plan in **6 of 6 runs**, with no clash message.
+  - The first try found a caret bug: when I had no unsaved typing, a partner update moved my caret to the end. It was fixed before those 6 runs.
+
+**M11 details**
+- **Events everywhere (spec §11)**, with no content. The full list is in spec §11 "Event names". Added in M11:
+  - **Account:** login, failed login (reason only; never the username or password), consent, logout.
+  - **Waiting room:** session started, joined with **time-to-join**, cancelled / Not now / timeout with time waited.
+  - **Transitions:** **every state change** (`transition {from, to}`, logged once in `move()`, cancel and safety stop).
+  - **Steps:** check-in (never the rating), clarify answered or skipped, accept / edit / explain / reopen, Something's missing, This is fair, Show options and Suggest one (with the tap count), choices, plan edits (merged? tidied?), clashes and agreement, finish, Help me put this into words.
+  - **Pauses:** pause (kind and step), leave while paused, ready, resume (to where, after what, and how long).
+  - Earlier milestones already log the LLM, safety, heat, wrap-up, survey, settings, voice and memory events.
+- **Export:** `GET /api/admin/export?token=…&table=events|surveys[&couple=C01][&since=YYYY-MM-DD]`, or `Authorization: Bearer <token>`.
+  - CSV by couple code and role, with a UTF-8 BOM (Excel shows Bangla).
+  - A cell starting with = + - @ gets a leading ' (formula-injection guard; the survey comment is free text).
+  - 404 without the right token (constant-time compare, at least 16 characters). Each download is logged as `admin_export`.
+  - `lib/research/export.ts` reads only `events` and `surveys` (§8.5).
+
+**M11 checks**
+- ✅ `npm run test:research` 4/4:
+  - **a full session** (pause and resume, voice, a skipped and an answered question, explain, edit, reopen, Something's missing, options, suggestion, plan, save, survey) logs all 26 expected event kinds and all 13 expected transitions, in order.
+  - time-to-join is logged, and the check-in rating never is.
+  - no private marker (note, side, answer, edit, plan) is in any event, and the survey comment is only in `surveys`.
+  - login and failed login are logged without the username or password; Not now and Cancel are logged with who and why.
+  - **the export:** 404 without the right token, 400 for a bad table or couple, Bearer works, the couple filter works, the CSV headers are right, no private marker appears, and a formula-looking comment is defused.
+  - **a source check:** `export.ts` reads only `events` and `surveys`.
+- ✅ `npm test` **114/114** (machine 16, merge 6, llm 13, auth 10, waiting 9, session 10, core 6, options 7, safety 7, wrapup 10, plan 6, voice 4, settings 3, research 4, privacy 3); `tsc` passes.
+
 ## ⏭️ Next
 
-**M11: Research logging and CSV export**
-- Events everywhere (§11): many are already logged (LLM, safety, heat, wrap-up choices, survey, settings, voice, memory). Add the rest: login and failed login, waiting-room time-to-join, every state transition, clarify answered or skipped, accept/edit/explain counts, Something's missing, This is fair, options and suggestion unlocked, plan agreed, pause / leave / resume / offline.
-- `GET /api/admin/export?token=…` (`ADMIN_EXPORT_TOKEN`, empty in `.env.local`): events and surveys as CSV, by couple code and role, never touching content collections. `safety_stop` with no reason.
-- Still open: fixture batch 2 (options for DR3, `entry_check`, `plan_overlap` and `transcribe` on real calls) and the team's review of batch 1. Try voice on a real Android phone (DR4).
+**M12: Polish and pilot checklist**
+- Error states, notifications low by default (done: there are none), the anti-dependency note (done: wrap-up), a **slow 3G throttle test** with polling resuming after a network drop, and `PILOT_CHECKLIST.md`.
+- Still open:
+  - fixture batch 2 (options for DR3, and `entry_check`, `plan_overlap` and `transcribe` on real calls) and the team's review of batch 1
+  - voice on a real Android phone (DR4)
+  - a full real session's call count (≤ 11)
 
 ## 📋 All milestones
 
@@ -440,8 +481,8 @@ Nothing in progress. **M10 is done**: plan-together mode (22), voice input ("Hol
 | M8 | Calm and safety: heat check, safety stop, help | ✅ done |
 | M9 | Wrap-up: save, forget, delete, purge | ✅ done |
 | M10 | Voice, plan-together mode, About-me notes | ✅ done |
-| M11 | Research logging, CSV export (the micro-survey was done in M9) | ⬜ todo (next) |
-| M12 | Polish and pilot checklist | ⬜ todo |
+| M11 | Research logging, CSV export (the micro-survey was done in M9) | ✅ done |
+| M12 | Polish and pilot checklist | ⬜ todo (next) |
 
 Legend: ⬜ todo · 🟨 in progress · ✅ done · ⛔ blocked
 
@@ -470,6 +511,6 @@ Legend: ⬜ todo · 🟨 in progress · ✅ done · ⛔ blocked
 - **Plan-together mode shows both partners a paraphrase of each one's ideas**, including "only one of you listed X (Rafi)", as screen 22 intends. The idea screen says so before sharing. Confirm with the team that this fits §8.1.
 - **Voice must be tried on a real Android phone** (DR4). The microphone needs HTTPS (fine on Vercel; on a LAN IP over http, Chrome blocks it).
 
-- `ADMIN_EXPORT_TOKEN` (needed for M11) is empty in `.env.local`.
+- **`ADMIN_EXPORT_TOKEN` in `.env.local` is short and word-like.** Replace it with a long random value before the pilot (`openssl rand -base64 32`), and set the same value in Vercel.
 - Consent and privacy wording (EN + BN) on `/consent` and `/login` should be reviewed by the team and matched to the paper consent form.
 - Open decisions D1–D6 (spec §13) are still with the team. D1 (enable Gemini billing) and D5 (verify help numbers) must be settled before the pilot.

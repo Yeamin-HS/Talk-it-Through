@@ -6,6 +6,7 @@ type Props = React.TextareaHTMLAttributes<HTMLTextAreaElement> & {
   own?: boolean;
   shared?: boolean;
   minHeight?: number;
+  ref?: React.Ref<HTMLTextAreaElement>; // React 19: passed through to the <textarea> (e.g. to keep the caret)
 };
 
 export function TextArea({ label, own = true, shared = false, minHeight = 110, id, className = "", ...rest }: Props) {
