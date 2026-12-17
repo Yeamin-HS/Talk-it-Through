@@ -184,6 +184,7 @@ export default function SessionRoom({
           {view.showHelp ? <Chip tone="Help">Session paused</Chip> : <Chip tone={userChip.tone}>{userChip.label}</Chip>}
         </WebHeader>
         <main
+          data-hide-doodles
           className={`mx-auto flex w-full max-w-[480px] flex-1 flex-col px-4 pt-6 pb-8 lg:px-0 lg:py-10 ${
             view.showHelp ? "lg:max-w-[560px]" : "pt-16 lg:max-w-[480px]"
           }`}

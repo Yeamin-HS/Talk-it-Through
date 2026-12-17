@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Inter, Noto_Sans_Bengali } from "next/font/google";
 import "./globals.css";
+import { DoodleBackground } from "@/components/ui/DoodleBackground";
 
 const inter = Inter({
   subsets: ["latin"],
@@ -30,7 +31,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en" className={`${inter.variable} ${bengali.variable}`}>
       {/* Mobile-first (390px); pages add the web layout (1280px) at lg. See components/ui. */}
-      <body className="flex min-h-dvh flex-col font-sans text-body text-ink">{children}</body>
+      <body className="flex min-h-dvh flex-col font-sans text-body text-ink">
+        {/* Decorative background on every screen but login (behind everything, no pointer events). */}
+        <DoodleBackground />
+        {children}
+      </body>
     </html>
   );
 }

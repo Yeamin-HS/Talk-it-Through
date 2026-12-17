@@ -122,3 +122,31 @@ body {
   color: var(--color-ink);
   -webkit-font-smoothing: antialiased;
 }
+
+/* ---------- Background doodles (components/ui/DoodleBackground.tsx) ---------- */
+@keyframes doodle-float-slow {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  50% { transform: translate3d(0, -6px, 0); }
+}
+@keyframes doodle-float-deep {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  50% { transform: translate3d(0, -8px, 0); }
+}
+@keyframes doodle-draw-in {
+  to { stroke-dashoffset: 0; }
+}
+.doodle-float-a { animation: doodle-float-slow 7.5s ease-in-out infinite; }
+.doodle-float-b { animation: doodle-float-deep 9.2s ease-in-out -2.4s infinite; }
+.doodle-float-c { animation: doodle-float-slow 6.8s ease-in-out -4.1s infinite; }
+.doodle-float-d { animation: doodle-float-deep 8.6s ease-in-out -1.3s infinite; }
+.doodle-float-e { animation: doodle-float-slow 9.8s ease-in-out -5.2s infinite; }
+.doodle-float-f { animation: doodle-float-slow 8.1s ease-in-out -3s infinite; }
+.doodle-parallax { transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1); will-change: transform; }
+.vine-stem { stroke-dasharray: 620; stroke-dashoffset: 620; animation: doodle-draw-in 1.5s ease-out forwards; }
+.vine-leaf { stroke-dasharray: 90; stroke-dashoffset: 90; animation: doodle-draw-in 1.5s ease-out 0.2s forwards; }
+@media (prefers-reduced-motion: reduce) {
+  .doodles * { animation: none !important; transition: none !important; }
+  .doodles .vine-stem, .doodles .vine-leaf { stroke-dashoffset: 0 !important; }
+}
+/* Screens that shouldn't have them (the safety stop screens) carry data-hide-doodles. */
+body:has([data-hide-doodles]) .doodles { display: none; }

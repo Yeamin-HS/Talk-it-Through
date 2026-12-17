@@ -96,6 +96,14 @@ Nothing in progress. **M11 is done**: every §11 event is logged (no content), a
 - The two-circle "pair" (M05) is drawn in code with the export's geometry, so it works whichever partner starts.
 - M06's "Nusrat's phone" label is a prototype annotation; Home shows the greeting there. Cancelled notes ("can't join right now", "invite has closed") and the "You're both here" placeholder have no Figma frame yet.
 
+**Background doodles (2026-12-18, requested by the team): differences from the design**
+- Every screen except login has a decorative background: faint paper grain, soft doodles (speech bubbles, a mended heart, a pinky promise, teacups, a vine that draws in once, puzzle pieces, birds, a letter, a sunrise, two people walking, the moon, a padlock) and dashed kantha-stitch lines. It comes from the team's HTML reference; the Figma frames don't have it.
+- `components/ui/DoodleBackground.tsx` is mounted once in `app/layout.tsx`. It is fixed behind everything (z -1), takes no clicks, is hidden from screen readers, and uses the tokens (a-soft / b-soft / ai-soft fills, ink-3 strokes). The CSS is in `globals.css`.
+- **Web:** the reference's placements, in the gutters and the open area at the bottom. The speech bubbles are smaller below 2xl, so they stay clear of headings that start 80 px in. Gentle float, plus a 2–6 px pointer parallax.
+- **Mobile:** a smaller set at the edges and the bottom, peeking out between cards. No parallax.
+- **Reduced motion:** everything is still.
+- **Not shown on:** `/login`, the dark Pause screen (its own background covers them), and **the safety stop screens (19, 23)**. Those carry `data-hide-doodles`, because playful hearts and a couple holding hands would be out of place next to "you might not be safe". To add them back, remove that attribute in `SessionRoom.tsx`.
+
 **M10 screens (2026-12-18): differences from the design**
 - 08: "Hold to speak" works as in the design.
   - While held, it reads "Listening… 0:03 · let go to stop" (teal); while the note is written down, "Writing it down…".
