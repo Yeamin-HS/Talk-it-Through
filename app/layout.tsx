@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Inter, Noto_Sans_Bengali } from "next/font/google";
 import "./globals.css";
 import { DoodleBackground } from "@/components/ui/DoodleBackground";
+import { MobileDoodles } from "@/components/ui/MobileDoodles";
 import { THEME_COLOR, THEME_SCRIPT } from "@/lib/theme";
 
 const inter = Inter({
@@ -40,6 +41,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body className="flex min-h-dvh flex-col font-sans text-body text-ink">
         {/* Decorative background on every screen but login (behind everything, no pointer events). */}
         <DoodleBackground />
+        <MobileDoodles />
         {children}
       </body>
     </html>

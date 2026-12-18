@@ -109,6 +109,11 @@ html.theme-anim *::before,
 html.theme-anim *::after {
   transition: background-color 0.35s ease, border-color 0.35s ease, color 0.35s ease, fill 0.35s ease, stroke 0.35s ease !important;
 }
+/* With .theme-dark on <html>, the html element paints the page colour; the body must
+   stay transparent, or its background would cover the doodles behind it (z -10). */
+html.theme-dark body {
+  background: transparent;
+}
 /* ThemeToggle glyph parts turn around the centre of the icon. */
 .theme-toggle-glyph * {
   transform-box: view-box;

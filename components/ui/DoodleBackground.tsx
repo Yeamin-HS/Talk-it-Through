@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
+import { INK, LILAC, PEACH, TEAL } from "./doodleStyles";
 
 // Decorative background for every screen except login: a faint paper grain, soft
 // hand-drawn doodles (two people talking it through: speech bubbles, a mended heart,
@@ -11,18 +12,13 @@ import { usePathname } from "next/navigation";
 // Background only: fixed behind all content (z -1), no pointer events, hidden from
 // screen readers, and never above the UI. Colours come from the design tokens
 // (a-soft / b-soft / ai-soft fills, ink-3 strokes). Web: the gutters and the open area at
-// the bottom, with a gentle float and a 2–6 px pointer parallax. Mobile: a smaller, much
-// fainter set tucked mostly off-screen at the side edges, so they only peek into the 16px
-// margins and never sit behind the text you're reading (nothing across the middle or the
-// bottom, where the actions are); fainter still in the session room. Everything is still
-// with prefers-reduced-motion.
+// the bottom, with a gentle float and a 2–6 px pointer parallax. Mobile (< lg): this fixed
+// set is hidden (only the paper grain stays); MobileDoodles places doodles in the empty
+// space between cards and under the last one instead, so they never sit behind a card or
+// text. (The mobile-first values in the `place` strings below are therefore unused.)
+// Everything is still with prefers-reduced-motion.
 // Hidden on /login, and on any screen that marks itself with [data-hide-doodles]
 // (the safety stop screens, where playful drawings would be out of place).
-
-const INK = { className: "stroke-ink-3", strokeOpacity: 0.42, strokeWidth: 1.6, strokeLinecap: "round", strokeLinejoin: "round" } as const;
-const TEAL = { className: "fill-a-soft stroke-ink-3", fillOpacity: 0.68, strokeOpacity: 0.42, strokeWidth: 1.6, strokeLinecap: "round", strokeLinejoin: "round" } as const;
-const PEACH = { ...TEAL, className: "fill-b-soft stroke-ink-3" } as const;
-const LILAC = { ...TEAL, className: "fill-ai-soft stroke-ink-3" } as const;
 
 /** One doodle: `place` positions it (mobile first, `lg:` for web); `depth` = parallax px. */
 function Doodle({ place, depth, children }: { place: string; depth: number; children: React.ReactNode }) {
@@ -65,8 +61,6 @@ export function DoodleBackground() {
   }, [pathname]);
 
   if (pathname?.startsWith("/login")) return null;
-  const room = !!pathname?.startsWith("/session/") && pathname !== "/session/new"; // the session (chat) screens
-
   return (
     <div ref={layer} aria-hidden className="doodles pointer-events-none fixed inset-0 -z-10 overflow-hidden">
       {/* Faint paper grain */}
@@ -78,8 +72,8 @@ export function DoodleBackground() {
         <rect width="100%" height="100%" filter="url(#doodle-paper-grain)" />
       </svg>
 
-      {/* Mobile: faint, and fainter in the session room, where people read and write the most. */}
-      <div className={`absolute inset-0 lg:opacity-100 ${room ? "opacity-30" : "opacity-45"}`}>
+      {/* Web only; on mobile, MobileDoodles places them in the gaps between cards. */}
+      <div className="absolute inset-0 hidden lg:block">
         {/* Two speech bubbles: talking it through */}
         {/* Web: smaller until 2xl, so it stays in the gutter beside headings that start 80px in. */}
         <Doodle place="top-[92px] -left-9 lg:top-[96px] lg:left-2 2xl:top-[104px] 2xl:left-6" depth={4}>
