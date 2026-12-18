@@ -7,6 +7,7 @@ import { Card } from "@/components/ui/Card";
 import { Chip } from "@/components/ui/Chip";
 import { IconLink } from "@/components/ui/IconButton";
 import { WebHeader } from "@/components/ui/WebHeader";
+import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import LogoutButton from "./LogoutButton";
 
 export const dynamic = "force-dynamic";
@@ -21,7 +22,7 @@ export default async function SettingsPage() {
 
   return (
     <>
-      <WebHeader>
+      <WebHeader nav>
         <Chip tone={user.role}>{name}</Chip>
         <IconLink href="/home" label="Close settings">
           <MaskIcon name="x-24-ink" size={20} className="text-ink-2" />
@@ -31,6 +32,7 @@ export default async function SettingsPage() {
         <div className="flex items-center gap-3 px-4 pt-4 pb-2 lg:hidden">
           <IconLink href="/home" icon="back-18-ink2" label="Back to home" />
           <h1 className="min-w-0 flex-1 text-heading text-ink">Settings</h1>
+          <ThemeToggle />
         </div>
         <h1 className="hidden text-display text-ink lg:mb-6 lg:block">Settings</h1>
         <div className="flex flex-col gap-6 p-4 lg:p-0">

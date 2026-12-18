@@ -3,7 +3,7 @@
 > Quick snapshot of where the prototype is. Full spec: [Project-talk-it-through.md](Project-talk-it-through.md).
 > Update this file after every milestone (together with the Status tracker in the spec).
 
-**Last updated:** 2026-12-18
+**Last updated:** 2026-12-19
 
 ---
 
@@ -100,12 +100,20 @@ Nothing in progress. **M11 is done**: every §11 event is logged (no content), a
 - Every screen except login has a decorative background: faint paper grain, soft doodles (speech bubbles, a mended heart, a pinky promise, teacups, a vine that draws in once, puzzle pieces, birds, a letter, a sunrise, two people walking, the moon, a padlock) and dashed kantha-stitch lines. It comes from the team's HTML reference; the Figma frames don't have it.
 - `components/ui/DoodleBackground.tsx` is mounted once in `app/layout.tsx`. It is fixed behind everything (z -1), takes no clicks, is hidden from screen readers, and uses the tokens (a-soft / b-soft / ai-soft fills, ink-3 strokes). The CSS is in `globals.css`.
 - **Web:** the reference's placements, in the gutters and the open area at the bottom. The speech bubbles are smaller below 2xl, so they stay clear of headings that start 80 px in. Gentle float, plus a 2–6 px pointer parallax.
-- **Mobile:** a smaller set at the edges and the bottom, peeking out between cards. No parallax.
+- **Mobile:** a smaller set at the edges and the bottom, peeking out between cards. No parallax. (Made fainter and moved to the side edges on 2026-12-19, see below.)
 - **Reduced motion:** everything is still.
 - **Not shown on:** `/login`, the dark Pause screen (its own background covers them), and **the safety stop screens (19, 23)**. Those carry `data-hide-doodles`, because playful hearts and a couple holding hands would be out of place next to "you might not be safe". To add them back, remove that attribute in `SessionRoom.tsx`.
 
+**Theme, header, voice and mobile doodles (2026-12-19, requested by the team): differences from the design**
+- **Dark theme for the whole app.** A sun/moon button switches light and dark. It's in the web header (`WebHeader`, and the session header in `SessionShell`) and in the mobile top bars of Home, Settings and New session. DESIGN.md uses the dark tokens only on Pause; now `.theme-dark` can sit on `<html>`. Light is the default. The choice is kept on the device (`localStorage` `tit-theme`, not the account, and not study data), and `lib/theme.ts` applies it before the first paint, so dark pages don't flash light. The mobile SessionBar has no room for the button (390 px), so the theme is set from Home or Settings.
+- To make dark mode work, `Icon` now draws each Figma SVG as a mask in its token colour (from the file name, e.g. `-ink2` → `text-ink-2`) instead of an `<img>`. Light mode looks the same. `PresencePair` and the `Logo` mark use token classes instead of hex.
+- **Header:** sticky with a slightly see-through blurred background, and a soft shadow once the page scrolls. The logo circles lean together on hover. On Home, Settings and New session (web), **Home · Settings** links follow the logo, with the current page underlined. They replace the Settings icon button in the Home web header. Round header buttons and Pause now have hover, press and focus-ring feedback.
+- **Voice is "Tap to speak"** (screen 08 says "Hold to speak", which was hard to keep pressed on a phone). One tap turns the mic on, the next tap turns it off. While it's on, the pill turns teal with a pulsing dot and a timer ("Listening… 0:12 · tap to stop"). §8.6 still holds: the mic is on only between the two taps, and it also stops after 60 s, when the page is hidden (stops and keeps what was said) and when the step changes (discards). A tap while the mic is starting cancels it.
+- **Mobile doodles** are fainter (45%, and 30% in the session room) and tucked mostly off-screen at the side edges. The sunrise, the couple walking and the bottom kantha stitch now show on web only, so nothing sits across the middle or behind the bottom actions. Web is unchanged.
+- Checked in headless Chrome at 390 and 1280, light and dark: Home, Settings and the telling screen (08), including recording with a fake microphone. `test:voice` 4/4, `tsc` and `next build` pass.
+
 **M10 screens (2026-12-18): differences from the design**
-- 08: "Hold to speak" works as in the design.
+- 08: "Hold to speak" works as in the design. (Changed to "Tap to speak" on 2026-12-19, see above.)
   - While held, it reads "Listening… 0:03 · let go to stop" (teal); while the note is written down, "Writing it down…".
   - Problems (microphone blocked, too short, short break) show as an Info note.
   - In plan-together mode the same screen asks for "Your ideas" (one per line), and "Help me put this into words" is hidden.

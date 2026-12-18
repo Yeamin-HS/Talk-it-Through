@@ -7,6 +7,7 @@ import { Icon, IconWell } from "@/components/ui/Icon";
 import { IconLink } from "@/components/ui/IconButton";
 import { Note } from "@/components/ui/Note";
 import { WebHeader } from "@/components/ui/WebHeader";
+import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { InviteCard } from "@/components/session/InviteCard";
 import { isOnline } from "@/lib/presence";
 import { findOpenSession, savedSessions } from "@/lib/session/store";
@@ -70,9 +71,8 @@ export default async function HomePage() {
   const header = (
     <>
       <HomePoller stateKey={homeKey(view, partnerOnline)} />
-      <WebHeader>
+      <WebHeader nav={!invited}>
         <Chip tone={user.role}>{user.displayLabel ? `${name} · ${user.username}` : user.username}</Chip>
-        {!invited && <IconLink href="/settings" icon="sliders-18-ink2" label="Settings" />}
       </WebHeader>
 
       {/* Mobile top bar (M03) */}
@@ -81,6 +81,7 @@ export default async function HomePage() {
           <p className="text-small text-ink-2">{hello}</p>
           <h1 className="truncate text-title text-ink">Hi, {name}</h1>
         </div>
+        <ThemeToggle />
         {!invited && <IconLink href="/settings" icon="sliders-18-ink2" label="Settings" />}
       </div>
     </>

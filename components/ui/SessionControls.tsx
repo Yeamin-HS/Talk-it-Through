@@ -17,7 +17,7 @@ function RoundButton({ label, onClick, children }: { label: string; onClick?: ()
       type="button"
       aria-label={label}
       onClick={onClick}
-      className="flex size-10 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-ink"
+      className="flex size-10 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-ink transition duration-200 hover:border-ink-3 hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-a focus-visible:ring-offset-2 focus-visible:ring-offset-bg focus-visible:outline-none active:scale-90"
     >
       {children}
     </button>
@@ -50,7 +50,7 @@ export function SessionControls({
       <button
         type="button"
         onClick={onPause}
-        className="inline-flex h-10 shrink-0 items-center gap-2 rounded-full bg-action px-4 text-body font-semibold text-action-ink"
+        className="inline-flex h-10 shrink-0 items-center gap-2 rounded-full bg-action px-4 text-body font-semibold text-action-ink shadow-sm transition duration-200 hover:-translate-y-px hover:shadow-md focus-visible:ring-2 focus-visible:ring-a focus-visible:ring-offset-2 focus-visible:ring-offset-bg focus-visible:outline-none active:translate-y-0 active:scale-95"
       >
         <MaskIcon name="pause-24-ink" size={16} />
         Pause

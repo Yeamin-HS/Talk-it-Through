@@ -18,10 +18,17 @@ export type IconName =
   | "clock-16-ink3"
   | "dot-8-a" | "dot-8-b" | "dot-8-ai" | "dot-8-neutral" | "dot-8-ok" | "dot-8-help";
 
+// The colour in each file name, as its token. Icons are drawn as masks in these token
+// colours (not as <img>), so they follow the dark theme too; light mode looks the same.
+const TONE: Record<string, string> = {
+  ink: "text-ink", ink2: "text-ink-2", ink3: "text-ink-3", white: "text-white",
+  "a-ink": "text-a-ink", "b-ink": "text-b-ink", "ai-ink": "text-ai-ink", "help-ink": "text-help-ink",
+  a: "text-a", b: "text-b", ai: "text-ai", ok: "text-ok", help: "text-help-ink", neutral: "text-ink-3",
+};
+
 export function Icon({ name, className = "" }: { name: IconName; className?: string }) {
-  const size = Number(name.split("-")[1]);
-  // eslint-disable-next-line @next/next/no-img-element -- tiny static SVGs
-  return <img src={`/icons/${name}.svg`} width={size} height={size} alt="" aria-hidden className={`shrink-0 ${className}`} />;
+  const [, size, ...tone] = name.split("-");
+  return <MaskIcon name={name} size={Number(size)} className={`${TONE[tone.join("-")] ?? "text-ink"} ${className}`} />;
 }
 
 /** Round icon well used in cards (e.g. 40px circle with a 20px icon). */

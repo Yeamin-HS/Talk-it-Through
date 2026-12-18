@@ -59,7 +59,7 @@ export default function Preview() {
             <Button variant="ghost">Ghost</Button>
             <Button variant="danger">Danger</Button>
             <div className="flex flex-wrap gap-2">
-              <PillButton icon="mic-24-ink">Hold to speak</PillButton>
+              <PillButton icon="mic-24-ink">Tap to speak</PillButton>
               <PillButton variant="ai" icon="sparkle-24-ink">Help me put this into words</PillButton>
             </div>
           </Section>

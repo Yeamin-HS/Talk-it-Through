@@ -3,6 +3,7 @@ import { getPartner, requirePageUser } from "@/lib/auth";
 import { Chip } from "@/components/ui/Chip";
 import { IconLink } from "@/components/ui/IconButton";
 import { WebHeader } from "@/components/ui/WebHeader";
+import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { MaskIcon } from "@/components/ui/Icon";
 import { TOPICS, type TopicType } from "@/lib/session/machine";
 import { findOpenSession } from "@/lib/session/store";
@@ -29,7 +30,7 @@ export default async function NewSessionPage({
 
   return (
     <>
-      <WebHeader>
+      <WebHeader nav>
         <Chip tone={user.role}>{name}</Chip>
         <IconLink href="/home" label="Close">
           <MaskIcon name="x-24-ink" size={18} className="text-ink" />
@@ -39,6 +40,7 @@ export default async function NewSessionPage({
         <div className="flex items-center gap-3 px-4 py-2 lg:hidden">
           <IconLink href="/home" icon="back-18-ink2" label="Back to home" />
           <h1 className="min-w-0 flex-1 text-heading text-ink">New session</h1>
+          <ThemeToggle />
         </div>
         <NewSessionForm partnerLabel={partner.label} initialTopic={initial} />
       </main>

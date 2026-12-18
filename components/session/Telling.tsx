@@ -15,7 +15,7 @@ import { VoiceButton } from "./VoiceButton";
 // Screen 08 "Tell your side" (spec §7.3 telling, DR1, DR2, DR4). Private: nothing goes
 // to the partner. The draft is kept in this tab only (sessionStorage), never on the server.
 // In plan-together mode the same screen collects a private list of ideas (screen 22 follows).
-// "Hold to speak" adds a transcribed voice note to the draft (§8.6: the audio isn't kept).
+// "Tap to speak" adds a transcribed voice note to the draft (§8.6: the audio isn't kept).
 export function Telling({ view, act }: { view: SessionView; act: Act }) {
   const p = view.partner;
   const key = `tit-draft-${view.id}`;

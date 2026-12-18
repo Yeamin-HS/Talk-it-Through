@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Inter, Noto_Sans_Bengali } from "next/font/google";
 import "./globals.css";
 import { DoodleBackground } from "@/components/ui/DoodleBackground";
+import { THEME_COLOR, THEME_SCRIPT } from "@/lib/theme";
 
 const inter = Inter({
   subsets: ["latin"],
@@ -24,12 +25,17 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: "#faf7f2",
+  themeColor: THEME_COLOR.light, // lib/theme.ts swaps it in dark mode
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${inter.variable} ${bengali.variable}`}>
+    // suppressHydrationWarning: THEME_SCRIPT may add .theme-dark before React loads.
+    <html lang="en" className={`${inter.variable} ${bengali.variable}`} suppressHydrationWarning>
+      <head>
+        {/* Applies a saved dark theme before the first paint (lib/theme.ts). */}
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+      </head>
       {/* Mobile-first (390px); pages add the web layout (1280px) at lg. See components/ui. */}
       <body className="flex min-h-dvh flex-col font-sans text-body text-ink">
         {/* Decorative background on every screen but login (behind everything, no pointer events). */}

@@ -68,8 +68,9 @@
   --text-overline--font-weight: 600;
 }
 
-/* Dark tokens (DESIGN.md §1): used only on the Pause screen. Utilities read
-   these variables, so adding .theme-dark to a container re-themes it. */
+/* Dark tokens (DESIGN.md §1): always on the Pause screen, and app-wide when the
+   header's theme toggle is set to dark. Utilities read these variables, so adding
+   .theme-dark to a container (or <html>) re-themes it. */
 .theme-dark {
   --color-bg: #121a1c;
   --color-surface: #1a2427;
@@ -98,6 +99,20 @@
   --color-scrim: #000;
   background: var(--color-bg);
   color: var(--color-ink);
+}
+
+/* Whole-app dark theme: the header toggle puts .theme-dark on <html> (lib/theme.ts).
+   While switching, colours cross-fade for a moment. */
+html.theme-anim,
+html.theme-anim *,
+html.theme-anim *::before,
+html.theme-anim *::after {
+  transition: background-color 0.35s ease, border-color 0.35s ease, color 0.35s ease, fill 0.35s ease, stroke 0.35s ease !important;
+}
+/* ThemeToggle glyph parts turn around the centre of the icon. */
+.theme-toggle-glyph * {
+  transform-box: view-box;
+  transform-origin: center;
 }
 
 /* Pause screen breathing circle: in for 4 s, out for 6 s (screen 18). */

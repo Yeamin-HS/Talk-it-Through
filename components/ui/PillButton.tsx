@@ -1,6 +1,6 @@
 import { MaskIcon, type IconName } from "./Icon";
 
-// Rounded pill actions seen in the screens: "Hold to speak" (secondary),
+// Rounded pill actions seen in the screens: "Tap to speak" (secondary),
 // "Help me put this into words" / "Tidy the wording" (AI), quick replies.
 const VARIANTS = {
   secondary: "border border-border bg-surface text-ink",
