@@ -9,7 +9,13 @@
 
 ## 🟨 Now
 
-Nothing in progress. **M11 is done**: every §11 event is logged (no content), and the research team can download events and surveys as CSV. Also fixed: **typing in the shared plan at the same time now merges** instead of overwriting. **M12 (polish and pilot checklist) is next.** UI follows `design/DESIGN.md` + `design/screens/` (see "Design" below).
+**M12 (polish and pilot checklist) is in progress.**
+- Done (2026-12-19): [PILOT_CHECKLIST.md](PILOT_CHECKLIST.md), written for a pilot on the **free Gemini tier**. That allows about 3 full sessions a day for everyone together, and the quota day resets at 2 pm Bangladesh time.
+- Done (2026-12-19): 3 pilot couples, **C81–C83**, seeded. Their passwords are in `credentials/couples-2026-12-19.csv`. The study keeps `C01` onward, so pilot data stays separate, and `C90` is the team's demo couple.
+- Still to do: error states on every screen, the 3G throttle test, and checking that polling resumes after a network drop.
+- Notifications are already Low by default, and the anti-dependency note is already shown (DR10).
+
+M11 is done: every §11 event is logged (no content), and the research team can download events and surveys as CSV. UI follows `design/DESIGN.md` + `design/screens/` (see "Design" below).
 
 ## ✅ Done
 
