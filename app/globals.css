@@ -170,3 +170,5 @@ body {
 }
 /* Screens that shouldn't have them (the safety stop screens) carry data-hide-doodles. */
 body:has([data-hide-doodles]) .doodles { display: none; }
+/* Front page (/login): it draws its own illustration row, so no bottom doodles there. */
+.doodles[data-front] [data-bottom] { display: none; }

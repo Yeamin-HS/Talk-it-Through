@@ -17,13 +17,15 @@ import { INK, LILAC, PEACH, TEAL } from "./doodleStyles";
 // space between cards and under the last one instead, so they never sit behind a card or
 // text. (The mobile-first values in the `place` strings below are therefore unused.)
 // Everything is still with prefers-reduced-motion.
-// Hidden on /login, and on any screen that marks itself with [data-hide-doodles]
+// On /login (the front page) only the web gutter doodles show: the page draws its own
+// illustration row at the bottom, so the bottom set (data-bottom) is hidden there.
+// Hidden on any screen that marks itself with [data-hide-doodles]
 // (the safety stop screens, where playful drawings would be out of place).
 
 /** One doodle: `place` positions it (mobile first, `lg:` for web); `depth` = parallax px. */
-function Doodle({ place, depth, children }: { place: string; depth: number; children: React.ReactNode }) {
+function Doodle({ place, depth, bottom, children }: { place: string; depth: number; bottom?: boolean; children: React.ReactNode }) {
   return (
-    <div className={`doodle-parallax absolute ${place}`} data-parallax={depth}>
+    <div className={`doodle-parallax absolute ${place}`} data-parallax={depth} data-bottom={bottom || undefined}>
       {children}
     </div>
   );
@@ -60,9 +62,9 @@ export function DoodleBackground() {
     };
   }, [pathname]);
 
-  if (pathname?.startsWith("/login")) return null;
+  const front = pathname?.startsWith("/login");
   return (
-    <div ref={layer} aria-hidden className="doodles pointer-events-none fixed inset-0 -z-10 overflow-hidden">
+    <div ref={layer} aria-hidden data-front={front || undefined} className="doodles pointer-events-none fixed inset-0 -z-10 overflow-hidden">
       {/* Faint paper grain */}
       <svg className="absolute inset-0 h-full w-full opacity-[0.038]">
         <filter id="doodle-paper-grain">
@@ -107,7 +109,7 @@ export function DoodleBackground() {
         </Doodle>
 
         {/* Two teacups with soft steam */}
-        <Doodle place="bottom-[132px] -right-9 lg:right-auto lg:bottom-[84px] lg:left-8" depth={3}>
+        <Doodle bottom place="bottom-[132px] -right-9 lg:right-auto lg:bottom-[84px] lg:left-8" depth={3}>
           <svg className="doodle-float-c h-[47px] w-[63px] lg:h-[72px] lg:w-24" viewBox="0 0 98 72" fill="none">
             <path {...PEACH} d="M14 36H40V46C40 53.1797 34.1797 59 27 59C19.8203 59 14 53.1797 14 46V36Z" />
             <path {...INK} d="M40 39H44C46.7614 39 49 41.2386 49 44C49 46.7614 46.7614 49 44 49H39.5" />
@@ -153,7 +155,7 @@ export function DoodleBackground() {
         </Doodle>
 
         {/* A folded letter, a shared note (web) */}
-        <Doodle place="hidden lg:block bottom-[120px] left-[13%]" depth={3}>
+        <Doodle bottom place="hidden lg:block bottom-[120px] left-[13%]" depth={3}>
           <svg className="doodle-float-b h-12 w-16" viewBox="0 0 64 48" fill="none">
             <rect {...LILAC} fillOpacity={0.66} strokeWidth={1.5} x="10" y="10" width="44" height="28" rx="4" />
             <path {...INK} strokeWidth={1.5} d="M11 12L32 27L53 12" />
@@ -161,7 +163,7 @@ export function DoodleBackground() {
         </Doodle>
 
         {/* The sun rising over soft hills: calm after a hard talk */}
-        <Doodle place="hidden lg:block lg:bottom-10 lg:left-[26%]" depth={4}>
+        <Doodle bottom place="hidden lg:block lg:bottom-10 lg:left-[26%]" depth={4}>
           <svg className="doodle-float-e h-[47px] w-[86px] lg:h-[68px] lg:w-[124px]" viewBox="0 0 124 68" fill="none">
             <path {...PEACH} fillOpacity={0.72} d="M42 40C42 28.9543 50.9543 20 62 20C73.0457 20 82 28.9543 82 40" />
             <path {...INK} strokeOpacity={0.38} strokeWidth={1.4} d="M62 11V15M39 19L42 22M85 19L82 22M30 34H35M89 34H94" />
@@ -171,7 +173,7 @@ export function DoodleBackground() {
         </Doodle>
 
         {/* Two people walking hand in hand (abstract, no faces) */}
-        <Doodle place="hidden lg:block lg:bottom-12 lg:left-[47%]" depth={5}>
+        <Doodle bottom place="hidden lg:block lg:bottom-12 lg:left-[47%]" depth={5}>
           <svg className="doodle-float-b h-[53px] w-16 lg:h-20 lg:w-24" viewBox="0 0 96 80" fill="none">
             <circle {...TEAL} strokeOpacity={0.44} cx="33" cy="18" r="6" />
             <path {...TEAL} strokeOpacity={0.44} d="M25 46C25 35 28 28 33 28C38 28 41 35 41 46H25Z" />
@@ -184,7 +186,7 @@ export function DoodleBackground() {
         </Doodle>
 
         {/* A crescent moon and two small stars (web) */}
-        <Doodle place="hidden lg:block bottom-[104px] right-[32%]" depth={3}>
+        <Doodle bottom place="hidden lg:block bottom-[104px] right-[32%]" depth={3}>
           <svg className="doodle-float-c h-14 w-16" viewBox="0 0 64 56" fill="none">
             <path {...LILAC} strokeWidth={1.5} d="M34 12C24 13 17 21 17 31C17 41 25 48 35 48C39 48 43 46.5 46 44C38 45 31 39 31 30C31 22 35 16 41 13.5C38.8 12.5 36.4 12 34 12Z" />
             <path {...INK} strokeOpacity={0.4} strokeWidth={1.4} d="M47 18V22M45 20H49M52 28V31M50.5 29.5H53.5" />
@@ -192,7 +194,7 @@ export function DoodleBackground() {
         </Doodle>
 
         {/* A small padlock and key: "only you two" (web) */}
-        <Doodle place="hidden lg:block bottom-12 right-[13%]" depth={5}>
+        <Doodle bottom place="hidden lg:block bottom-12 right-[13%]" depth={5}>
           <svg className="doodle-float-f h-16 w-[88px]" viewBox="0 0 88 64" fill="none">
             <path {...INK} strokeOpacity={0.44} d="M22 28V21C22 16.0294 26.0294 12 31 12C35.9706 12 40 16.0294 40 21V28" />
             <rect {...TEAL} fillOpacity={0.7} strokeOpacity={0.44} x="17" y="28" width="28" height="22" rx="5" />
@@ -204,7 +206,7 @@ export function DoodleBackground() {
         </Doodle>
 
         {/* Kantha running stitch along the bottom */}
-        <svg className="absolute hidden lg:block lg:bottom-6 lg:left-[9%] lg:h-10 lg:w-[82%]" viewBox="0 0 1000 42" preserveAspectRatio="none" fill="none">
+        <svg data-bottom className="absolute hidden lg:block lg:bottom-6 lg:left-[9%] lg:h-10 lg:w-[82%]" viewBox="0 0 1000 42" preserveAspectRatio="none" fill="none">
           <path {...INK} strokeOpacity={0.34} strokeWidth={1.4} strokeDasharray="6 8" vectorEffect="non-scaling-stroke" d="M20 26C180 8 340 34 510 20C680 6 820 32 970 16" />
         </svg>
       </div>

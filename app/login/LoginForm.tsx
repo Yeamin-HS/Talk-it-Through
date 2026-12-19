@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { Note } from "@/components/ui/Note";
 import { TextField } from "@/components/ui/TextField";
+import type { Lang, LoginCopy } from "./copy";
 
 const MESSAGES = {
   invalid: ["Username or password is incorrect.", "ইউজারনেম বা পাসওয়ার্ড সঠিক নয়।"],
@@ -18,9 +19,13 @@ const MESSAGES = {
 
 type ErrorKey = keyof typeof MESSAGES;
 
+const REPLACED = ["You were signed in on another device.", "আপনি অন্য একটি ডিভাইসে সাইন ইন করেছেন।"] as const;
+
 // Renders as direct children of the page column (display: contents) so the
 // Figma spacing between fields, button and note is kept.
-export default function LoginForm({ replaced }: { replaced: boolean }) {
+export default function LoginForm({ replaced, t, lang }: { replaced: boolean; t: LoginCopy["login"]; lang: Lang }) {
+  // Errors and notices show both languages; the page's language comes first.
+  const [first, second] = lang === "bn" ? ([1, 0] as const) : ([0, 1] as const);
   const router = useRouter();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -54,13 +59,13 @@ export default function LoginForm({ replaced }: { replaced: boolean }) {
     <form onSubmit={onSubmit} className="contents" noValidate>
       {replaced && !error && (
         <Note tone="Info" role="status">
-          You were signed in on another device.
-          <span lang="bn" className="block">আপনি অন্য একটি ডিভাইসে সাইন ইন করেছেন।</span>
+          <span lang={lang} className="block">{REPLACED[first]}</span>
+          <span lang={lang === "bn" ? "en" : "bn"} className="block">{REPLACED[second]}</span>
         </Note>
       )}
 
       <TextField
-        label="Username"
+        label={t.username}
         value={username}
         onChange={(e) => setUsername(e.target.value)}
         autoCapitalize="none"
@@ -72,8 +77,8 @@ export default function LoginForm({ replaced }: { replaced: boolean }) {
       />
 
       <TextField
-        label="Password"
-        helper="Passwords are case-sensitive."
+        label={t.password}
+        helper={t.helper}
         type={show ? "text" : "password"}
         value={password}
         onChange={(e) => setPassword(e.target.value)}
@@ -86,7 +91,7 @@ export default function LoginForm({ replaced }: { replaced: boolean }) {
           <button
             type="button"
             onClick={() => setShow((s) => !s)}
-            aria-label={show ? "Hide password" : "Show password"}
+            aria-label={show ? t.hide : t.show}
             aria-pressed={show}
             className="flex size-11 shrink-0 items-center justify-center rounded-xl"
           >
@@ -97,23 +102,18 @@ export default function LoginForm({ replaced }: { replaced: boolean }) {
 
       {error && (
         <p role="alert" className="rounded-xl bg-danger-soft px-3.5 py-3 text-small text-danger">
-          {MESSAGES[error][0]}
-          <span lang="bn" className="block">{MESSAGES[error][1]}</span>
+          <span lang={lang} className="block">{MESSAGES[error][first]}</span>
+          <span lang={lang === "bn" ? "en" : "bn"} className="block">{MESSAGES[error][second]}</span>
         </p>
       )}
 
       <Button type="submit" disabled={busy || !username || !password}>
-        {busy ? "Logging in…" : "Log in"}
+        {busy ? t.busy : t.submit}
       </Button>
 
-      <Note tone="Private">
-        There&apos;s no sign-up. Your research team made this account, and only you and your
-        partner are linked to it.
-      </Note>
+      <p className="text-small text-ink-2">{t.firstTime}</p>
 
-      <p className="text-center text-small text-ink-3">
-        Trouble logging in? Contact your research team.
-      </p>
+      <Note tone="Private">{t.noSignup}</Note>
     </form>
   );
 }

@@ -108,7 +108,20 @@ M11 is done: every §11 event is logged (no content), and the research team can 
 - **Web:** the reference's placements, in the gutters and the open area at the bottom. The speech bubbles are smaller below 2xl, so they stay clear of headings that start 80 px in. Gentle float, plus a 2–6 px pointer parallax.
 - **Mobile:** a smaller set at the edges and the bottom, peeking out between cards. No parallax. (Replaced on 2026-12-19 by doodles placed only in the empty space between and under cards, see below.)
 - **Reduced motion:** everything is still.
-- **Not shown on:** `/login`, the dark Pause screen (its own background covers them), and **the safety stop screens (19, 23)**. Those carry `data-hide-doodles`, because playful hearts and a couple holding hands would be out of place next to "you might not be safe". To add them back, remove that attribute in `SessionRoom.tsx`.
+- **Not shown on:** the bottom of `/login` (since 2026-12-19 the front page shows the web gutter doodles but draws its own illustration row, so the bottom set is hidden there; no mobile doodles), the dark Pause screen (its own background covers them), and **the safety stop screens (19, 23)**. Those carry `data-hide-doodles`, because playful hearts and a couple holding hands would be out of place next to "you might not be safe". To add them back, remove that attribute in `SessionRoom.tsx`.
+
+**Front page / login (2026-12-19, from the team's mockup): differences from the design**
+- `/login` follows the team's new front-page mockup instead of M01/W01. It has:
+  - a header with the logo and the tagline "a calm space for two", How it works / Privacy / Help, a "Private study" chip, an **EN / বাংলা** switch and the theme button;
+  - on web, a teal intro card with a banner, the intro and the three promises on the left, and the login card on the right;
+  - "How a session works": four steps, tap one to open it;
+  - an illustration row in the doodle style, and a footer.
+- On mobile (no mockup), the order is header, banner, **login card**, intro card, the steps (one column, opening like an accordion), the illustrations, then the footer. Logging in comes first. Privacy and Help move to the footer.
+- **EN / বাংলা** switches this page only (team decision). The choice is a cookie (`tit-lang`, device only, not study data) that the server reads, so the page arrives in the right language with no flash. All the page's words are in `app/login/copy.ts`. **The Bangla needs a native speaker's review.** Error messages and the "signed in on another device" note still show both languages, the page's language first. The login card always keeps a line in the other language (spec §6.2).
+- **Privacy** opens a sheet with the consent screen's five promises (copied into `copy.ts`; keep the two in step). **Help** opens the help directory sheet.
+- **Banner:** the page loads `public/brand/hero.png` (the team will add the picture). Until that file exists, or if it fails to load, a dark-green card with the same words shows. The picture should be about 2.8 : 1 (e.g. 1328 × 476); it's shown whole, at the same shape, on every screen size. Words drawn into the picture become small on phones (about 358 px wide).
+- "Welcome" is Title (22) on mobile and Heading (18) on web, as in the mockup. DESIGN.md says Display. The text fields and the disabled Log in button keep the design system's look (white fields; the mockup shows beige).
+- Checked at 390, 1024 and 1280, light and dark, EN and বাংলা, with and without a banner picture. `tsc` and `next build` pass.
 
 **AI loading spinner (2026-12-19, requested by the team): differences from the design**
 - The design has no loading indicator. Every "the AI is working" card (`Working` in `components/session/CoreBits.tsx`) now has a ring turning around the sparkle, in the AI colour. The words stay, as spec §10 asks ("never just a spinner").
