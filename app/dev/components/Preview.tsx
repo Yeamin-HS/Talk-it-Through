@@ -18,6 +18,7 @@ import { TextArea } from "@/components/ui/TextArea";
 import { TextField } from "@/components/ui/TextField";
 import { Toggle } from "@/components/ui/Toggle";
 import { WhoIsHere } from "@/components/ui/WhoIsHere";
+import { Working } from "@/components/session/CoreBits";
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -87,6 +88,14 @@ export default function Preview() {
             <AiMessage>Tell me what&apos;s on your mind, in your own words. Bangla, English or Banglish are all fine. Take your time.</AiMessage>
             <TextArea label="Your side" defaultValue="Ami bolchi na je tomar family important na, but every Eid amra shudhu oikhane jai." />
             <PartnerStatusRow partner={{ role: "B", label: "Nusrat" }} text="Nusrat is still writing their side" chip="Writing" />
+          </Section>
+
+          <Section title="AI WORKING (spinner)">
+            <Working title="Putting the shared view together…" />
+            <div className="flex flex-wrap gap-3">
+              <PillButton variant="ai" loading disabled>Rewording…</PillButton>
+              <PillButton loading disabled>Writing it down…</PillButton>
+            </div>
           </Section>
 
           <Section title="SUMMARY CARDS · INSIGHTS (M10, M13)">

@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/Button";
 import { Chip, type ChipTone } from "@/components/ui/Chip";
 import { MaskIcon } from "@/components/ui/Icon";
 import { Note } from "@/components/ui/Note";
+import { Spinner } from "@/components/ui/Spinner";
+import { Elapsed, useElapsed } from "@/components/ui/Elapsed";
 import { AI_RETRY_MS } from "@/lib/session/machine";
 import type { SessionView } from "@/lib/session/views";
 
@@ -13,16 +15,27 @@ import type { SessionView } from "@/lib/session/views";
 export type ActOpts = { report?: (status: number) => void };
 export type Act = (body: object, opts?: ActOpts) => Promise<boolean>;
 
-/** The AI is working on something: always says what, never just a spinner (spec §10). */
+/** After this long, Working adds a line saying the wait is normal (free-tier pacing can add a minute). */
+const SLOW_MS = 15_000;
+
+/** The AI is working on something: always says what, never just a spinner (spec §10).
+ *  The ring turns around the sparkle so it's clear something is still happening. */
 export function Working({ title, body }: { title: string; body?: string }) {
+  const secs = useElapsed();
+  const slow = secs * 1000 >= SLOW_MS;
   return (
-    <div role="status" className="flex items-start gap-3 rounded-2xl bg-ai-soft p-4">
-      <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-surface text-ai-ink">
-        <MaskIcon name="sparkle-24-ink" size={20} className="animate-pulse" />
+    <div role="status" aria-busy className="flex items-start gap-3 rounded-2xl bg-ai-soft p-4">
+      <span className="relative flex size-10 shrink-0 items-center justify-center rounded-full bg-surface text-ai-ink">
+        <Spinner size={40} stroke={2.5} className="absolute inset-0 text-ai" />
+        <MaskIcon name="sparkle-24-ink" size={18} />
       </span>
       <div className="flex min-w-0 flex-1 flex-col text-ai-ink">
-        <p className="text-body font-medium">{title}</p>
+        <div className="flex items-baseline gap-3">
+          <p className="min-w-0 flex-1 text-body font-medium">{title}</p>
+          <Elapsed secs={secs} className="text-small" />
+        </div>
         {body && <p className="text-small">{body}</p>}
+        {slow && <p className="text-small">This can take up to a minute. Your words are saved.</p>}
       </div>
     </div>
   );

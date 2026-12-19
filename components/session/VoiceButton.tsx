@@ -135,7 +135,8 @@ export function VoiceButton({ sessionId, onText, disabled }: { sessionId: string
     <>
       <PillButton
         icon={recording ? undefined : "mic-24-ink"}
-        aria-label={recording ? `Recording, ${secs} seconds. Tap to stop.` : status === "starting" ? "Turning the microphone on. Tap to cancel." : "Tap to speak"}
+        loading={status === "transcribing"}
+        aria-label={recording ? `Recording, ${secs} seconds. Tap to stop.` : status === "starting" ? "Turning the microphone on. Tap to cancel." : status === "transcribing" ? "Writing down what you said" : "Tap to speak"}
         aria-pressed={recording || status === "starting"}
         disabled={disabled || status === "transcribing"}
         onClick={toggle}

@@ -133,7 +133,7 @@ export function Telling({ view, act }: { view: SessionView; act: Act }) {
       <div className="flex flex-wrap gap-3">
         <VoiceButton sessionId={view.id} onText={addSpoken} disabled={busy || assist === "busy"} />
         {!plan && (
-          <PillButton variant="ai" icon="sparkle-24-ink" onClick={putIntoWords} disabled={!text.trim() || assist === "busy" || busy}>
+          <PillButton variant="ai" icon="sparkle-24-ink" loading={assist === "busy"} onClick={putIntoWords} disabled={!text.trim() || assist === "busy" || busy}>
             {assist === "busy" ? "Rewording…" : "Help me put this into words"}
           </PillButton>
         )}

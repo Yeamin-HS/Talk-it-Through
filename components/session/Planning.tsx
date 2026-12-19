@@ -171,7 +171,7 @@ export function Planning({ view, act }: { view: SessionView; act: Act }) {
       )}
 
       <div className="flex flex-wrap gap-3">
-        <PillButton variant="ai" icon="sparkle-24-ink" onClick={tidy} disabled={!settled || !plan.text.trim() || !!busy}>
+        <PillButton variant="ai" icon="sparkle-24-ink" loading={busy === "tidy"} onClick={tidy} disabled={!settled || !plan.text.trim() || !!busy}>
           {busy === "tidy" ? "Tidying…" : "Tidy the wording"}
         </PillButton>
       </div>
