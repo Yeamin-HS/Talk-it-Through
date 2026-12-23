@@ -1,17 +1,16 @@
-// callLLM(step, input): the only way the app talks to Gemini (spec §9.2).
+// callLLM(step, input): the only way the app talks to the AI (spec §9.2).
 // Server-only. No "@/" imports, so the fixture script and tests can load it.
 //
 //  - LLM_MOCK (default true): canned JSON after 600 ms, no network, no quota used.
-//  - Routing: entry_check → GEMINI_CHECK_MODEL, transcribe → GEMINI_TRANSCRIBE_MODEL,
-//    everything else → GEMINI_MODEL; then GEMINI_FALLBACK_MODEL.
-//  - The transcribe model has its own quota (§9.1): LLM_TRANSCRIBE_DAILY_BUDGET / LLM_TRANSCRIBE_RPM.
-//  - Daily budget per model (llmUsage): at LLM_DAILY_BUDGET, skip to the fallback.
-//  - Pacing: at most LLM_RPM calls per minute per model (llmPace, shared by all instances).
+//  - Provider: OpenRouter only (OpenAI-compatible chat completions, plain fetch).
+//  - Routing: entry_check → OPENROUTER_CHECK_MODEL (default OPENROUTER_MODEL), everything
+//    else → OPENROUTER_MODEL; then OPENROUTER_FALLBACK_MODEL.
+//  - Daily budget per model (llmUsage): at LLM_OPENROUTER_DAILY_BUDGET, skip to the fallback.
+//  - Pacing: at most LLM_OPENROUTER_RPM calls per minute per model (llmPace, shared by all instances).
 //  - 429 / 5xx / network: retry after 2 s, 5 s, 10 s (or the error's retryDelay),
 //    then the fallback model, then LlmUnavailable (the caller shows the break, §9.3).
 //  - Logs step, model, latency, tokens, retries, fallback and raw error bodies.
 //    Never prompt or response text.
-import { ApiError, GoogleGenAI } from "@google/genai";
 import { ObjectId } from "mongodb";
 import { getDb } from "../db.ts";
 import { logEvent, type EventCtx } from "../log/events.ts";
@@ -33,18 +32,12 @@ function env(key: string): string {
 const num = (key: string, dflt: number) => (Number.isFinite(Number(env(key))) && env(key) ? Number(env(key)) : dflt);
 
 export const isMock = () => env("LLM_MOCK") !== "false";
-const isTranscribeModel = (model: string) => !!model && model === env("GEMINI_TRANSCRIBE_MODEL") && model !== env("GEMINI_MODEL");
-const dailyBudget = (model = "") => (isTranscribeModel(model) ? num("LLM_TRANSCRIBE_DAILY_BUDGET", 280) : num("LLM_DAILY_BUDGET", 18));
-const perMinute = (model = "") => (isTranscribeModel(model) ? num("LLM_TRANSCRIBE_RPM", 20) : num("LLM_RPM", 4));
+const dailyBudget = () => num("LLM_OPENROUTER_DAILY_BUDGET", 500);
+const perMinute = () => num("LLM_OPENROUTER_RPM", 20);
 
 export function modelsFor(step: Step): string[] {
-  const main =
-    step === "entry_check"
-      ? env("GEMINI_CHECK_MODEL") || env("GEMINI_MODEL")
-      : step === "transcribe"
-        ? env("GEMINI_TRANSCRIBE_MODEL") || env("GEMINI_MODEL")
-        : env("GEMINI_MODEL");
-  return [...new Set([main, env("GEMINI_FALLBACK_MODEL")].filter(Boolean))];
+  const main = step === "entry_check" ? env("OPENROUTER_CHECK_MODEL") || env("OPENROUTER_MODEL") : env("OPENROUTER_MODEL");
+  return [...new Set([main, env("OPENROUTER_FALLBACK_MODEL")].filter(Boolean))];
 }
 
 /** The model failed: HTTP status (0 = network, -1 = pacing timeout, -2 = invalid output). */
@@ -77,40 +70,55 @@ export type Transport = (req: TransportRequest) => Promise<{ text: string; token
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-let client: GoogleGenAI | undefined;
-
-const geminiTransport: Transport = async ({ step, model, prompt, input }) => {
-  client ??= new GoogleGenAI({
-    apiKey: env("GEMINI_API_KEY"),
-    httpOptions: { timeout: 60_000, retryOptions: { attempts: 1 } }, // retries are ours (above)
-  });
+/** OpenRouter (OpenAI-compatible chat completions), plain fetch: no extra dependency.
+ *  `provider.data_collection: "deny"` routes only to providers that
+ *  don't store or train on prompts (§8); `require_parameters` only to those that honour
+ *  the JSON schema. Reasoning is kept out of the reply (OPENROUTER_REASONING_EFFORT, default low). */
+const openRouterTransport: Transport = async ({ step, model, prompt }) => {
+  const base = (env("OPENROUTER_BASE_URL") || "https://openrouter.ai/api/v1").replace(/\/+$/, "");
+  let res: Response;
   try {
-    // A voice note goes inline with the instruction; it is never stored (§8.6).
-    const audio = step === "transcribe" ? (input as { audio: string; mimeType: string }) : null;
-    const res = await client.models.generateContent({
-      model,
-      contents: audio
-        ? [{ role: "user", parts: [{ inlineData: { mimeType: audio.mimeType, data: audio.audio } }, { text: prompt.user }] }]
-        : prompt.user,
-      config: {
-        systemInstruction: prompt.system,
-        responseMimeType: "application/json",
-        responseJsonSchema: jsonSchemaFor(step),
-      },
+    res = await fetch(`${base}/chat/completions`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${env("OPENROUTER_API_KEY")}`, "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(60_000),
+      body: JSON.stringify({
+        model,
+        messages: [
+          { role: "system", content: prompt.system },
+          { role: "user", content: prompt.user },
+        ],
+        response_format: { type: "json_schema", json_schema: { name: step, strict: false, schema: jsonSchemaFor(step) } },
+        provider: { require_parameters: true, data_collection: "deny" },
+        reasoning: { effort: env("OPENROUTER_REASONING_EFFORT") || "low", exclude: true },
+        stream: false,
+      }),
     });
-    return {
-      text: res.text ?? "",
-      tokensIn: res.usageMetadata?.promptTokenCount,
-      tokensOut: res.usageMetadata?.candidatesTokenCount,
-    };
   } catch (err) {
-    if (err instanceof ApiError) throw new LlmHttpError(err.status, err.message);
     throw new LlmHttpError(0, err instanceof Error ? err.message : "network error");
   }
+  const body = await res.text();
+  if (!res.ok) {
+    // Retry-After (seconds) as a "retryDelay" in the body, so retryDelayOf() reads it.
+    const ra = Number(res.headers.get("retry-after"));
+    throw new LlmHttpError(res.status, ra > 0 ? `{"retryDelay":"${ra}s"} ${body}` : body);
+  }
+  const data = parseJson(body) as {
+    error?: { code?: number; message?: string };
+    choices?: { message?: { content?: string | null } }[];
+    usage?: { prompt_tokens?: number; completion_tokens?: number };
+  } | null;
+  // OpenRouter can answer 200 with an error object (e.g. the upstream provider failed).
+  if (!data || data.error) throw new LlmHttpError(Number(data?.error?.code) || 502, JSON.stringify(data?.error ?? "unreadable reply"));
+  return {
+    text: data.choices?.[0]?.message?.content ?? "",
+    tokensIn: data.usage?.prompt_tokens,
+    tokensOut: data.usage?.completion_tokens,
+  };
 };
 
 /** Development only: a `devFlags` document { _id: "llm_fail", remaining, status?, retryDelay? }
- *  makes the next `remaining` mock calls fail like Gemini does, to test §9.3. */
+ *  makes the next `remaining` mock calls fail like a rate-limited provider does, to test §9.3. */
 async function simulatedFailure() {
   if (process.env.NODE_ENV === "production") return;
   const flags = (await getDb()).collection<{ _id: string; remaining: number; status?: number; retryDelay?: string }>("devFlags");
@@ -144,7 +152,7 @@ export function setTransportForTests(t: Transport | null) {
 
 // ---------- Daily budget and pacing ----------
 
-/** The quota day: days start at LLM_QUOTA_RESET_UTC (when Gemini's daily quota resets). */
+/** The budget day: days start at LLM_QUOTA_RESET_UTC (the app's daily budget resets then). */
 export function quotaDay(now = Date.now()): string {
   const [h, m] = (env("LLM_QUOTA_RESET_UTC") || "00:00").split(":").map(Number);
   return new Date(now - ((h || 0) * 60 + (m || 0)) * 60_000).toISOString().slice(0, 10);
@@ -180,7 +188,7 @@ export async function assistantResting(): Promise<Date | null> {
   const models = modelsFor("clarify");
   if (!models.length) return null;
   const used = await Promise.all(models.map(usedToday));
-  return used.every((n, k) => n >= dailyBudget(models[k])) ? nextReset() : null;
+  return used.every((n) => n >= dailyBudget()) ? nextReset() : null;
 }
 
 async function countUse(model: string) {
@@ -201,7 +209,7 @@ async function reserveSlot(model: string): Promise<number> {
       {
         $set: {
           calls: {
-            $cond: [{ $lt: [{ $size: "$calls" }, perMinute(model)] }, { $concatArrays: ["$calls", [{ $literal: { at: now, id } }]] }, "$calls"],
+            $cond: [{ $lt: [{ $size: "$calls" }, perMinute()] }, { $concatArrays: ["$calls", [{ $literal: { at: now, id } }]] }, "$calls"],
           },
         },
       },
@@ -225,7 +233,7 @@ async function pace(model: string) {
   }
 }
 
-/** Gemini puts "retryDelay": "37s" in RetryInfo; respect it (§9.2). */
+/** A "retryDelay": "37s" in the error body (from Retry-After, or a simulated failure); respect it (§9.2). */
 function retryDelayOf(body: string): number | null {
   const m = body.match(/"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/);
   return m ? Math.round(Number(m[1]) * 1000) : null;
@@ -235,7 +243,15 @@ function parseJson(text: string): unknown {
   try {
     return JSON.parse(text);
   } catch {
-    return null;
+    // Some models wrap the JSON in a ```json fence or a line of text: take the outer object.
+    const a = text.indexOf("{");
+    const b = text.lastIndexOf("}");
+    if (a < 0 || b <= a) return null;
+    try {
+      return JSON.parse(text.slice(a, b + 1));
+    } catch {
+      return null;
+    }
   }
 }
 
@@ -243,7 +259,7 @@ function parseJson(text: string): unknown {
 
 export async function callLLM<S extends Step>(step: S, input: Inputs[S], ctx: EventCtx = {}): Promise<Output<S>> {
   const mock = isMock() && !testTransport;
-  const transport = testTransport ?? (mock ? mockTransport : geminiTransport);
+  const transport = testTransport ?? (mock ? mockTransport : openRouterTransport);
   const prompt = buildPrompt(step, input);
   const models = modelsFor(step).length || !mock ? modelsFor(step) : ["mock"]; // mock: names only for the log
   const started = Date.now();
@@ -252,7 +268,7 @@ export async function callLLM<S extends Step>(step: S, input: Inputs[S], ctx: Ev
   const errors: string[] = []; // raw error bodies of failed attempts (never content), for the log
 
   for (const [mi, model] of models.entries()) {
-    if (!mock && (await usedToday(model)) >= dailyBudget(model)) {
+    if (!mock && (await usedToday(model)) >= dailyBudget()) {
       await logEvent("llm_budget_skip", ctx, { step, model });
       lastError = "daily budget spent";
       continue;

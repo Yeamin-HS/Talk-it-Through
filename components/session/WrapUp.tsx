@@ -65,6 +65,12 @@ export function WrapUp({ view, act }: { view: SessionView; act: Act }) {
         <p className="text-body text-ink-2">Nothing from this session is kept unless you both choose to keep it.</p>
       </div>
 
+      {view.left && !view.left.byMe && (
+        <Note tone="Info" role="status">
+          {p.label} left the session. Choose below whether to keep the summary and plan, then tap Finish.
+        </Note>
+      )}
+
       {agreed ? (
         <section className="flex flex-col gap-2 rounded-2xl border border-border bg-surface p-4">
           <p className="text-overline text-ok">YOUR PLAN · YOU BOTH AGREED</p>
@@ -115,15 +121,17 @@ export function WrapUp({ view, act }: { view: SessionView; act: Act }) {
       </div>
 
       <div className="flex flex-col gap-3">
-        <div className="grid grid-cols-2 gap-3">
+        <div className={`grid gap-3 ${view.left ? "grid-cols-1" : "grid-cols-2"}`}>
           <Button variant="secondary" onClick={() => setConfirm("me")} disabled={busy || me.deletedForMe}>
             {me.deletedForMe ? "Deleted for you" : "Delete for me"}
           </Button>
-          <Button variant="danger" onClick={() => setConfirm("both")} disabled={busy || me.deleteBoth}>
-            {bothTaps ? `Delete for both (${bothTaps} of 2)` : "Delete for both"}
-          </Button>
+          {!view.left && (
+            <Button variant="danger" onClick={() => setConfirm("both")} disabled={busy || me.deleteBoth}>
+              {bothTaps ? `Delete for both (${bothTaps} of 2)` : "Delete for both"}
+            </Button>
+          )}
         </div>
-        <p className="text-small text-ink-3">&ldquo;Delete for both&rdquo; needs both of you to tap it.</p>
+        {!view.left && <p className="text-small text-ink-3">&ldquo;Delete for both&rdquo; needs both of you to tap it.</p>}
       </div>
 
       <section className="flex flex-col gap-2 rounded-2xl bg-b-soft p-4">

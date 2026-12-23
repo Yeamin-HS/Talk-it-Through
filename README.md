@@ -16,7 +16,9 @@ npm run db:indexes             # create MongoDB indexes
 npm run seed:couples -- --count 2   # create test accounts; passwords go to credentials/
 ```
 
-Keep `LLM_MOCK=true` in `.env.local` while developing. The app then returns canned AI replies and makes no Gemini calls.
+Keep `LLM_MOCK=true` in `.env.local` while developing. The app then returns canned AI replies and makes no AI calls.
+
+The AI runs through OpenRouter: set `OPENROUTER_API_KEY` and `OPENROUTER_MODEL` (e.g. `openai/gpt-oss-120b`), then `LLM_MOCK=false` for real calls. Voice input is off (typing only).
 
 ## Run
 

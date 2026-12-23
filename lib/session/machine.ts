@@ -6,6 +6,8 @@
 //   waiting → cancelled            (Not now / Cancel / 30-min timeout)
 //   any active → paused → back to the previous state (both present + both "I'm ready")
 //   any active → safety_stop       (§8.7)
+//   any active or paused → closed, or → wrap_up (Leave: ends the session for both; → wrap_up
+//                                    when the leaver wants to keep it and the partner decides too)
 
 export const STATES = [
   "waiting", "check_in", "telling", "clarifying", "reviewing_own", "shared_review",
@@ -32,20 +34,22 @@ export function isOpen(state: SessionState): boolean {
 }
 
 const PAUSE_OR_STOP = ["paused", "safety_stop"] as const;
+// Leave (T3) ends the session: → closed, or → wrap_up so the partner can choose to keep it too.
+const LEAVE = ["wrap_up", "closed"] as const;
 
 export const TRANSITIONS: Record<SessionState, readonly SessionState[]> = {
   waiting: ["check_in", "cancelled"],
-  check_in: ["telling", ...PAUSE_OR_STOP],
+  check_in: ["telling", ...PAUSE_OR_STOP, ...LEAVE],
   // telling → reviewing_own when clarify returns "no questions needed" (§9.2);
   // telling → shared_review in plan-together mode (both idea lists → where they meet, screen 22)
-  telling: ["clarifying", "reviewing_own", "shared_review", ...PAUSE_OR_STOP],
-  clarifying: ["reviewing_own", ...PAUSE_OR_STOP],
-  reviewing_own: ["shared_review", ...PAUSE_OR_STOP],
+  telling: ["clarifying", "reviewing_own", "shared_review", ...PAUSE_OR_STOP, ...LEAVE],
+  clarifying: ["reviewing_own", ...PAUSE_OR_STOP, ...LEAVE],
+  reviewing_own: ["shared_review", ...PAUSE_OR_STOP, ...LEAVE],
   // → reviewing_own: "Something's missing" (that partner only); → wrap_up: "We'll take it from here"
-  shared_review: ["reviewing_own", "options_shown", "planning", "wrap_up", ...PAUSE_OR_STOP],
-  options_shown: ["recommendation_shown", "planning", "wrap_up", ...PAUSE_OR_STOP],
-  recommendation_shown: ["planning", "wrap_up", ...PAUSE_OR_STOP],
-  planning: ["wrap_up", ...PAUSE_OR_STOP],
+  shared_review: ["reviewing_own", "options_shown", "planning", ...PAUSE_OR_STOP, ...LEAVE],
+  options_shown: ["recommendation_shown", "planning", ...PAUSE_OR_STOP, ...LEAVE],
+  recommendation_shown: ["planning", ...PAUSE_OR_STOP, ...LEAVE],
+  planning: [...PAUSE_OR_STOP, ...LEAVE],
   wrap_up: ["closed", ...PAUSE_OR_STOP],
   // Resume goes back to prevState only (guard). → closed: the end-of-session rules (M9).
   // → safety_stop: a safety check can finish while the session is paused (§8.7).
@@ -100,6 +104,7 @@ export interface MachineSession {
   prevState?: SessionState;
   planSkipped?: boolean;
   wrapUpAt?: Date;
+  left?: { at: Date }; // a partner tapped Leave: the session ends (T3)
   participants: MachineParticipant[];
 }
 
@@ -109,7 +114,14 @@ const both = (s: MachineSession, ok: (p: MachineParticipant) => boolean) =>
   s.participants.length === 2 && s.participants.every(ok);
 export const isPlanMode = (s: { topicType?: TopicType }) => s.topicType === "plan";
 
+const onlyByLeaving: Guard = () => "only_by_leaving";
+
 const GUARDS: Partial<Record<`${SessionState}>${SessionState}`, Guard>> = {
+  // Reached only through Leave (checkTransition lets a session with `left` through).
+  ...Object.fromEntries(
+    ACTIVE_STATES.filter((x) => x !== "wrap_up").map((x) => [`${x}>closed`, onlyByLeaving]),
+  ),
+  ...Object.fromEntries(["check_in", "telling", "clarifying", "reviewing_own"].map((x) => [`${x}>wrap_up`, onlyByLeaving])),
   "waiting>check_in": (s, now) =>
     both(s, (p) => !!p.joinedAt && isPresent(p.lastSeenAt, now)) ? null : "both_must_be_here",
   "check_in>telling": (s) => (both(s, (p) => !!p.checkIn) ? null : "both_must_check_in"),
@@ -148,6 +160,9 @@ export type Check = { ok: true } | { ok: false; reason: string };
 /** Is s.state → to allowed right now? Checks the table first, then the guard. */
 export function checkTransition(s: MachineSession, to: SessionState, now = Date.now()): Check {
   if (!canTransition(s.state, to)) return { ok: false, reason: "illegal_transition" };
+  // Leave (T3): either partner can end the session from any active or paused state. Not in
+  // wrap_up: a session someone left into wrap-up still waits for the partner's choice.
+  if (s.left && (to === "closed" || to === "wrap_up") && s.state !== "wrap_up") return { ok: true };
   const resuming = s.state === "paused" && to !== "closed" && to !== "safety_stop";
   const guard = resuming ? resumeGuard(to) : GUARDS[`${s.state}>${to}`];
   const reason = guard ? guard(s, now) : null;
@@ -185,8 +200,9 @@ export type TopicType = (typeof TOPICS)[number];
 export const CANCEL_REASONS = ["cancel", "not_now", "timeout"] as const;
 export type CancelReason = (typeof CANCEL_REASONS)[number];
 
-/** Why a session is paused: Pause button, check-in cool-down, Leave, a partner offline
- *  for 2 min, or the assistant unreachable for 10 min (spec §9.3.4). */
+/** Why a session is paused: Pause button, check-in cool-down, a partner offline for 2 min,
+ *  or the assistant unreachable for 10 min (spec §9.3.4). "leave" is no longer set (Leave
+ *  now ends the session, T3); it stays only so older paused sessions still read. */
 export const PAUSE_KINDS = ["pause", "cooldown", "leave", "offline", "assistant"] as const;
 export type PauseKind = (typeof PAUSE_KINDS)[number];
 

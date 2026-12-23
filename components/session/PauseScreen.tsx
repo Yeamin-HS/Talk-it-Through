@@ -109,11 +109,10 @@ export function PauseScreen({
           {view.me.ready ? `Waiting for ${p.label}…` : "I'm ready"}
         </Button>
         <Button variant="secondary" onClick={onLeave} disabled={busy}>
-          Leave for now
+          Leave session
         </Button>
         <p className="text-small text-ink-3">
-          We continue when you both tap &ldquo;I&apos;m ready&rdquo;. Leaving pauses the session gently;
-          only deleting needs both of you.
+          We continue when you both tap &ldquo;I&apos;m ready&rdquo;. Leaving ends the session for both of you.
         </p>
       </div>
     </div>

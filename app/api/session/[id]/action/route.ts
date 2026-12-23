@@ -40,7 +40,7 @@ const Body = z.discriminatedUnion("type", [
   z.object({ type: z.literal("not_now") }),
   z.object({ type: z.literal("check_in"), rating: z.number().int().min(1).max(5), cooldown: z.boolean().optional() }),
   z.object({ type: z.literal("pause") }),
-  z.object({ type: z.literal("leave") }),
+  z.object({ type: z.literal("leave"), keep: z.boolean().optional() }), // keep: "Keep the summary and plan"
   z.object({ type: z.literal("ready") }),
   z.object({ type: z.literal("put_into_words"), text: text(SIDE_MAX) }),
   z.object({ type: z.literal("submit_side"), text: text(SIDE_MAX), inputMode: z.enum(INPUT_MODES).optional() }),
@@ -111,7 +111,7 @@ function run(s: SessionDoc, user: UserDoc, a: Exclude<Action, { type: "put_into_
     case "pause":
       return pause(s, id);
     case "leave":
-      return leave(s, id);
+      return leave(s, id, !!a.keep);
     case "ready":
       return ready(s, id);
     case "submit_side":

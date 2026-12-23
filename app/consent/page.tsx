@@ -25,7 +25,7 @@ const PROMISES: Promise_[] = [
     icon: "sparkle-20-ai-ink",
     well: "bg-ai-soft",
     title: "A third-party AI reads your messages",
-    body: "Messages are processed by Google Gemini. Please don't type full names, workplaces or other identifying details.",
+    body: "Messages are processed by an external AI service (OpenRouter). Please don't type full names, workplaces or other identifying details.",
   },
   { icon: "shield-20-help-ink", well: "bg-help-soft", title: "Help if something feels unsafe", body: "If you write about harm, we pause and show help only to you." },
 ];

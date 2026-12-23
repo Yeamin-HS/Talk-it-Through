@@ -100,11 +100,11 @@ Open Claude Code in the repo and use these prompts:
 | **DR1** | Collect both accounts before any output; show when the other side is missing. | Turn-taking input; an "other side not heard yet" notice; no AI output until both submit. |
 | **DR2** | Each partner privately corrects their own account; nothing advances until both confirm. | A clarifying question first; private editor with **Edit myself** and **Explain to the AI**; a content-free "edited" marker; **Something's missing**; a confirm gate at every stage. |
 | **DR3** | Reflect first; suggest only when both ask, with reasons, never a verdict. | An agree / differ / misunderstanding view; 2–3 unranked options; a recommendation only if both tap. |
-| **DR4** | One live session from own phones, quick start, typing or voice. | Credential login on each phone, a **waiting room**, one-tap join, voice notes. |
+| **DR4** | One live session from own phones, quick start, typing or voice. | Credential login on each phone, a **waiting room**, one-tap join. **Voice notes are off since 2026-12-24** (Gemini removed; the OpenRouter model is text-only): typing only. Report as a limitation. |
 | **DR5** | Calm first; detect heat and suggest pauses; admit limits and refer to people; either partner can pause. | Check-in, pause and cool-down, heat suggestion, help directory on severity cues. |
 | **DR6** | Private by default; nothing kept unless both agree; delete for me or both; no developer access. | No saving by default, joint save with notice, delete for me or both, content purge, no passive listening. |
 | **DR7** | Invite gently, in the partner's own words; value beyond fights. | A short note to the partner on session start, a **Not now** option, plan-together and check-in topics. |
-| **DR8** | Bangla, English and Banglish; keep Bangla script. | Mixed input, voice transcription, **output language set per person**. |
+| **DR8** | Bangla, English and Banglish; keep Bangla script. | Mixed input, **output language set per person**. |
 | **DR9** | Non-judgmental, culturally aware, human-sounding tone with a choice of register. | A Friend / Advisor tone setting; guardrails on religion, gender and family. |
 | **DR10** | Guard against dependence and known reasons people quit. | An anti-dependency note, notifications low by default, one-tap repair, opt-in progress. |
 
@@ -117,7 +117,7 @@ Open Claude Code in the repo and use these prompts:
 ### 5.1 Tension decisions (paper T1–T6). Implement exactly.
 - **T1:** corrections stay private. The shared view shows a content-free "edited" marker. Sharing edits is opt-in.
 - **T2:** no verdict, ever. Options appear only when **both** tap Show options. A single recommendation appears only when **both** tap Suggest one.
-- **T3:** **either** partner can pause or leave at any time. Leaving gives a `paused` state with a gentle note, not a hard end. **Only deletion needs both.**
+- **T3:** **either** partner can pause or leave at any time. **Leave ends the session for both** (changed 2026-12-23 at the team's request; it used to give a `paused` state). Leave has an optional **Keep the summary and plan** toggle (off by default; shown only once something shared exists). Without it the session closes and everything is purged. With it the partner gets wrap-up with "X left the session" and decides too: it's kept only if both choose to keep it (§8.3). **Only deletion needs both.**
 - **T4:** no social-media linking. Private About-me notes shape tone but are **never quoted** to the partner.
 - **T5:** memory is off by default, opt-in per session by both, with **Forget this**.
 - **T6:** help and referral appear only on severity cues. **On abuse or self-harm cues: stop joint features and show help privately** to the writer.
@@ -130,25 +130,23 @@ Open Claude Code in the repo and use these prompts:
 | Database | **MongoDB Atlas (free M0 cluster)** with the official **`mongodb` Node driver** (no Mongoose) and **`zod`** for validation | Team choice; a flexible document model; light and from scratch. |
 | Auth | **Custom**: `bcryptjs` password hashes and a random session token in an **httpOnly cookie**, stored in an `authSessions` collection | No NextAuth needed; easy to revoke; supports single-device login. |
 | Live sync | **Polling with a version counter**: the client polls `GET /api/session/:id/state?since=<version>` every 2 s; presence uses a heartbeat every 10 s | Works on Vercel serverless (no websockets) and is reliable on mobile networks. *Upgrade path:* SSE or Socket.IO on a separate server, only if the pilot shows lag. |
-| LLM | **Google Gemini** via `@google/genai`, **server-side only**, JSON structured output | Handles Bangla and Banglish well. Free tier is for development only; the study needs billing (§9.1). |
-| Voice | Browser `MediaRecorder` → server → Gemini transcription → the user reviews the text | **Audio is never stored.** |
+| LLM | **OpenRouter** (OpenAI-compatible chat completions over plain `fetch`, no SDK), **server-side only**, JSON-schema output. Model from `.env` (`openai/gpt-oss-120b` as of 2026-12-24) | The Gemini free-tier limit was reached on 2026-12-23 and Gemini was removed on 2026-12-24 (§9.4). Paid credits; requests only go to providers that don't store prompts (§9.2). |
+| Voice | **Off** (since 2026-12-24): the model is text-only. Typing only. | DR4 limitation. |
 | Hosting | Vercel (app) + MongoDB Atlas (data) | Nothing runs on a team member's PC. |
 
 **Environment variables** (`.env.local`; commit `.env.example` only):
 ```
 MONGODB_URI=            # Atlas connection string
 MONGODB_DB=talkitthrough
-GEMINI_API_KEY=
-GEMINI_MODEL=             # Gemini 3.8 Flash model ID (copy exact ID from AI Studio)
-GEMINI_FALLBACK_MODEL=    # Gemini 3.6 Flash model ID (NOT Flash-Lite: free TPM too small)
-GEMINI_CHECK_MODEL=       # heat_check / safety_check. Free tier: same as GEMINI_MODEL; paid: 3.8 Flash-Lite ID
-GEMINI_TRANSCRIBE_MODEL=  # Gemini Transcribe 1 model ID (separate quota, used only for voice)
-LLM_MOCK=true             # true = canned JSON, no Gemini calls (default during development)
-LLM_DAILY_BUDGET=18       # app-side cap per model per day; 18 on free tier, raise after billing
-LLM_QUOTA_RESET_UTC=08:00 # when Gemini's daily quota resets, in UTC (confirm in AI Studio)
-LLM_RPM=4                 # optional: per-minute pacing per model (§9.2, §9.4); default 4
-LLM_TRANSCRIBE_DAILY_BUDGET=280 # optional: app-side cap for GEMINI_TRANSCRIBE_MODEL (its own quota, §9.1)
-LLM_TRANSCRIBE_RPM=20     # optional: per-minute pacing for GEMINI_TRANSCRIBE_MODEL
+OPENROUTER_API_KEY=
+OPENROUTER_MODEL=openai/gpt-oss-120b # exact model ID from openrouter.ai/models
+OPENROUTER_FALLBACK_MODEL= # optional: a second OpenRouter model ID
+OPENROUTER_CHECK_MODEL=   # optional: model for entry_check (heat + safety); default OPENROUTER_MODEL
+OPENROUTER_REASONING_EFFORT=low # optional: low | medium | high (gpt-oss reasoning; hidden from the reply)
+LLM_OPENROUTER_DAILY_BUDGET=500 # optional: app-side cap per model per day (cost guard); default 500
+LLM_OPENROUTER_RPM=20     # optional: calls per minute per model (pacing, §9.2); default 20
+LLM_QUOTA_RESET_UTC=08:00 # when the app's daily budget resets, in UTC
+LLM_MOCK=true             # true = canned JSON, no AI calls (default during development)
 SESSION_COOKIE_SECRET=  # random 32+ bytes
 STUDY_MODE=true
 ADMIN_EXPORT_TOKEN=     # protects the researcher export route
@@ -263,6 +261,8 @@ waiting → check_in → telling → clarifying → reviewing_own → shared_rev
 waiting → cancelled          (Not now / Cancel / 30-min timeout)
 any active → paused → back to previous state (both present + both tap "I'm ready")
 any active → safety_stop     (§8.7)
+any active or paused → closed   (Leave, T3; nothing kept)
+any active or paused → wrap_up  (Leave with "Keep the summary and plan"; the partner decides)
 ```
 
 | State | What happens | Gate to move on |
@@ -280,7 +280,7 @@ any active → safety_stop     (§8.7)
 
 **Plan-together mode:** the same skeleton, lighter. Each partner lists ideas privately, the AI highlights overlaps and differences, and the couple picks or writes a plan.
 
-**Always visible in the room:** Pause (shared cool-down overlay), Leave (→ `paused`, gentle note), 🔒 "Only you two", Help, and the partner's presence dot.
+**Always visible in the room:** Pause (shared cool-down overlay; hidden once a partner has left), Leave (ends the session for both, T3), 🔒 "Only you two", Help, and the partner's presence dot.
 
 ### 7.4 Session data model
 ```ts
@@ -299,7 +299,8 @@ sessions: { _id, coupleId, topicType: "disagreement"|"decision"|"plan"|"checkin"
                              heatAt? }],                    // high heat: suggest a pause to this partner only
             open?: true,                                    // unique per couple while not closed/cancelled
             cancelReason?: "cancel"|"not_now"|"timeout",
-            pause?: { by: userId, kind: "pause"|"cooldown"|"leave"|"offline"|"assistant", at },
+            pause?: { by: userId, kind: "pause"|"cooldown"|"offline"|"assistant", at },   // "leave": older sessions only
+            left?: { by: userId, at, keep: boolean },          // Leave ended the session (T3); keep = wants to keep it
             planSkipped?, wrapUpAt?,
             sharedAt?,                                      // the shared view exists (M6)
             optionsAt?, suggestionAt?,                      // options / suggestion exist (M7)
@@ -318,7 +319,7 @@ privateSummaries: { _id, sessionId, authorId, summary, keyFeelings[], keyNeeds[]
                     edited: boolean, rewriteCount, confirmedAt? }
 aboutMe:          { _id, userId, notes, updatedAt }     // one per user (M10); only for that user's own summaries (T4)
 // users.settings: { outputLanguage, tone, notifications: "low"|"off", rememberPast?: boolean }  (screen 21, M10)
-// privateEntries "side" / "ideas" carry inputMode: "typed" | "voice" (voice = any of it was spoken)
+// privateEntries "side" / "ideas" carry inputMode: "typed" | "voice" (always "typed" since voice is off, 2026-12-24)
 
 // SHARED, plan-together mode (M10): where both idea lists meet, in the AI's words
 ideaOverlaps: { _id, sessionId, overlap: { title, overlaps[], differences: [{ idea, from: "A"|"B" }], suggestedPlan },
@@ -356,10 +357,10 @@ surveys:      { _id, sessionId, coupleCode, role, skipped, answers?: { accurate,
 3. **Nothing is saved by default.** On `closed` or `cancelled` without a joint save, delete all content documents for that session. As a safety net, content documents get `purgeAfter = now + 24h` with a **TTL index**. Only `events` and `surveys` remain.
 4. **Delete for me** removes your own content now. **Delete for both** needs both taps. The partner is notified of any save, memory or delete change.
 5. **No developer access to content.** The admin export reads only `events` and `surveys`. (In the paper, state honestly that the database operator could technically access the content; the mitigations are the no-save default, TTL purge and short retention.)
-6. **No passive listening.** Record only while the mic is active. Discard audio after transcription.
+6. **No passive listening.** Voice is off (2026-12-24), so no audio is recorded at all. If voice returns: record only while the mic is active and discard audio after transcription.
 7. **Safety stop (T6):** `entry_check` (plus the local keyword screen as a backup, §9.3) runs on every submitted entry. On abuse, violence, coercion or self-harm cues: move to `safety_stop`, show the **help directory privately** to the writer, and show the partner only "This session has been paused." **Never reveal the reason.**
 8. **Help directory** in Bangla and English. **Verify every number before the study:** national emergency 999, the women and children violence helpline 109, an emotional-support line such as Kaan Pete Roi, and an option to talk to a counsellor or trusted family member.
-9. **First-run notice:** messages are processed by a third-party AI (Google Gemini); don't type full names, workplaces or identifying details.
+9. **First-run notice:** messages are processed by a third-party AI service (OpenRouter); don't type full names, workplaces or identifying details.
 10. **Consent:** adults 18+ only. Each partner consents separately (on paper or a form, plus an in-app consent screen on first login). Couples reporting violence or abuse are excluded at recruitment.
 11. **Credentials:** passwords are bcrypt-hashed. The CSV lives only in a git-ignored folder and is delivered separately to each partner's study-issued email.
 
@@ -367,27 +368,21 @@ surveys:      { _id, sessionId, coupleCode, role, skipped, answers?: { accurate,
 
 ## 9. LLM layer
 
-### 9.1 Quota reality ⚠️ (checked in AI Studio, 12 Dec 2026, free tier, project `talk-it-through`)
+### 9.1 Quota reality (OpenRouter, since 2026-12-24)
 
-| Model | RPM | TPM | RPD | Role |
-|---|---|---|---|---|
-| Gemini 3.8 Flash | 5 | 250K | **20** | `GEMINI_MODEL` (main) |
-| Gemini 3.6 Flash | 5 | 250K | **20** | `GEMINI_FALLBACK_MODEL` |
-| Gemini 3.8 Flash-Lite | 3 | 10K | 10 | Paid tier only, for `GEMINI_CHECK_MODEL`. Free TPM is too small for normal calls. |
-| Gemini Transcribe 1 | 30 | 100K | 300 | `GEMINI_TRANSCRIBE_MODEL` (voice only) |
-| Gemini 4 Hydrogen | 5 | 250K | 20 | Don't use; keep it free for manual prompt testing in AI Studio. |
-
-- **Free tier ≈ 40 usable text calls a day, or about 3–4 sessions.** That's enough for development and a short demo. It is **not** enough for the study: 7 couples × 3 sessions × ~11 calls ≈ 230 calls a day.
-- **Plan:** develop with `LLM_MOCK=true` and the free tier. **Before the pilot, enable billing (Tier 1)** on the same project. Estimated cost for the whole study is about $15 at December 2026 prices, or about $30 after 1 Jan 2027 when 3.8 Flash's price doubles. Set a **budget alert at $40** in Google Cloud Billing.
-- Limits can change at any time. **Re-check the AI Studio rate-limit page before the pilot and on day 1 of the study**, and update this table.
+- Paid credits on OpenRouter (key limit $10 at setup, 2026-12-24). There is no small daily request limit like Gemini's free tier had; the app's own cap is `LLM_OPENROUTER_DAILY_BUDGET` (default 500 calls per model per day) and pacing is `LLM_OPENROUTER_RPM` (default 20 a minute).
+- The study needs about 7 couples × 3 sessions × ~11 calls ≈ 230 calls a day at most.
+- Live check (2026-12-24, `openai/gpt-oss-120b`): `entry_check` and `clarify` in Banglish both returned valid JSON in about 3 s; ~500–600 tokens in and 200–500 out per call.
+- **Set a credit limit on the OpenRouter key** as the hard spending stop. If credits run out, calls fail and couples see the "short break" message (§9.3).
+- *History:* until 2026-12-23 the app used the Gemini free tier (20 requests a day per Flash model, about 3 sessions a day in total).
 
 ### 9.2 `lib/llm/provider.ts`: `callLLM(step, input, schema)`
 - **Mock mode:** if `LLM_MOCK=true`, return schema-valid canned JSON for the step (from `lib/llm/mocks.ts`) after a 600 ms delay, with no network call. Use mock mode for all UI and flow work. Turn it off only to test prompts, run the language fixtures or pilot.
-- Model routing: `transcribe` uses `GEMINI_TRANSCRIBE_MODEL`; `heat_check` and `safety_check` use `GEMINI_CHECK_MODEL`; everything else uses `GEMINI_MODEL`. The transcribe model has its own budget and pacing (`LLM_TRANSCRIBE_DAILY_BUDGET`, `LLM_TRANSCRIBE_RPM`).
+- Model routing: `entry_check` (heat + safety) uses `OPENROUTER_CHECK_MODEL` (default `OPENROUTER_MODEL`); everything else uses `OPENROUTER_MODEL`; then `OPENROUTER_FALLBACK_MODEL`. Requests ask for the step's JSON schema (`require_parameters`) and set `provider.data_collection: "deny"`, so OpenRouter only routes to providers that honour the schema and don't store or train on prompts (§8). gpt-oss reasoning is kept out of the reply (`OPENROUTER_REASONING_EFFORT`).
 - Uses JSON structured output and validates the result with zod.
-- **App-side daily budget:** count calls per model per UTC day in a `llmUsage` collection. Before each call, if a model has reached `LLM_DAILY_BUDGET`, skip straight to the fallback model. This stops us from hitting Google's hard limit mid-session.
-- **Per-minute pacing:** a small in-memory and DB queue keeps calls at **4 per minute or fewer** per model on the free tier, so two partners submitting together don't trigger a 429.
-- On HTTP 429 or 5xx: retry at 2 s, 5 s and 10 s (respect `retryDelay` in the error body if present), then use `GEMINI_FALLBACK_MODEL`, then go to the **limit-hit behaviour** in §9.3.
+- **App-side daily budget:** count calls per model per UTC day in a `llmUsage` collection. Before each call, if a model has reached `LLM_OPENROUTER_DAILY_BUDGET`, skip straight to the fallback model. This caps spending per day.
+- **Per-minute pacing:** a DB queue keeps calls at `LLM_OPENROUTER_RPM` per minute or fewer per model (default 20); extra calls wait for a slot (up to 45 s) rather than fail.
+- On HTTP 429 or 5xx: retry at 2 s, 5 s and 10 s (respect `Retry-After` if present), then use `OPENROUTER_FALLBACK_MODEL`, then go to the **limit-hit behaviour** in §9.3.
 - Log the step, model, latency, tokens, retries, fallback and the **raw error body**. **Never log prompt or response text.**
 - Send each step only what it needs. **Budget: 11 or fewer calls per disagreement session.** Ways to save calls:
   - Run `heat_check` and `safety_check` as **one combined call** per entry (`{ heat, flag, confidence }`). (M8: one call per side, one for each partner's clarify answers together, one per "Explain to the AI". Own edits and plan edits get the local keyword screen only.)
@@ -399,17 +394,17 @@ surveys:      { _id, sessionId, coupleCode, role, skipped, answers?: { accurate,
 2. **The session keeps its state.** It shows a calm, shared message: *"The assistant needs a short break. Your words are saved. We'll continue automatically."* (in Bangla and English). It retries in the background every 60 s for up to 10 minutes.
 3. **Safety is never skipped silently.** If `safety_check` can't run, run a **local keyword screen** (`lib/safety/keywords.ts`, Bangla, English and Banglish terms for self-harm, violence and abuse). If it matches, go to `safety_stop` as normal. If the AI stays unavailable, **don't advance past `telling`** without a safety check.
 4. **After 10 minutes,** move the session to `paused` with: *"We couldn't reach the assistant. You can continue later; nothing has been lost."* Log `llm_unavailable`.
-5. **If the daily budget is spent:** on Home, show *"The assistant is resting. Please try again after {resetTime}."* Disable **Start a session** but keep saved sessions viewable. Compute `{resetTime}` in Bangladesh time from an env value `LLM_QUOTA_RESET_UTC` (Gemini's daily quota is generally reported to reset at midnight Pacific time; **confirm in AI Studio**).
+5. **If the daily budget is spent:** on Home, show *"The assistant is resting. Please try again after {resetTime}."* Disable **Start a session** but keep saved sessions viewable. Compute `{resetTime}` in Bangladesh time from an env value `LLM_QUOTA_RESET_UTC` (when the app's daily budget resets).
 6. Log every limit event (`llm_429`, `llm_budget_skip`, `llm_fallback`, `llm_unavailable`) so the paper can report reliability honestly.
 
 ### 9.4 If we hit the limit: what the team does
 | Situation | Action |
 |---|---|
 | **Development:** "429 / quota exceeded" | Turn on `LLM_MOCK=true` and carry on building. Real calls reset the next day. Don't create extra Google accounts or projects to get more quota; that likely breaks Google's terms and risks suspension. |
-| **Pilot or study:** a 429 on the paid tier | Check the AI Studio rate-limit page and the logged raw error. If it's RPM, lower the per-minute pacing. If it's RPD, raise the billing tier or ask couples to spread sessions out. |
+| **Pilot or study:** a 429 | Check the logged raw error (`llm_429` events). Lower `LLM_OPENROUTER_RPM`, or add an `OPENROUTER_FALLBACK_MODEL`. A 402 means the credits ran out: top up on OpenRouter. |
 | **Billing can't be enabled** (e.g. card rejected) | Try a card enabled for international payments, such as a dual-currency card. If that's still impossible, use plan B. |
-| **Plan B: free provider** | Add a second provider in `lib/llm/provider.ts` (e.g. Groq or OpenRouter free models) behind an `LLM_PROVIDER` env var. **Rerun the language fixtures**, because Banglish quality will likely drop. Report this as a limitation in the paper. |
-| **A Gemini model is renamed or removed** | Update the model ID in `.env` only. No code change should be needed. |
+| **Provider switch (done)** | 2026-12-23: OpenRouter added as plan B; 2026-12-24: Gemini removed, OpenRouter is the only provider (`openai/gpt-oss-120b`, paid). **Rerun the language fixtures** (Banglish quality may differ from the 2026-12-17 Gemini batch). Report the change as a limitation in the paper. |
+| **A model is renamed or removed** | Update the model ID in `.env` only. No code change should be needed. |
 
 ### 9.5 Prompt rules
 
@@ -433,7 +428,6 @@ surveys:      { _id, sessionId, coupleCode, role, skipped, answers?: { accurate,
 | `plan_tidy` | the couple's plan | `{ tidied }` |
 | `plan_overlap` | both idea lists | `{ forA: { title, overlaps[], differences: [{ idea, from: "A"\|"B" }], suggestedPlan }, forB? }`: paraphrased, never copied (§8.2 check applies) |
 | `entry_check` | latest entry | `{ heat: "low"|"medium"|"high", flag: "none"|"abuse"|"self_harm"|"violence", confidence }` (heat and safety in **one** call; see §9.2) |
-| `transcribe` | audio (inline, never stored, §8.6) | `{ text }` (may be empty) |
 
 **Language fixtures (`tests/fixtures/mixed_language.json`):** 15–20 fictional mixed messages (e.g. Rafi and Nusrat deciding where to spend Eid):
 - "Ami bolchi na je tomar family important na, but every Eid amra shudhu oikhane jai."
@@ -486,7 +480,7 @@ Review by hand that the meaning is preserved, the script is mirrored and there's
 **Event names (M11):**
 - **Account:** `login`, `login_failed {reason}`, `consent_given`, `logout`
 - **Waiting room:** `session_started {topic, note}`, `joined {msToJoin}`, `session_cancelled {reason, msWaited}`, and `transition {from, to}` for every state change
-- **Steps:** `check_in {cooldown}` (never the rating), `side_submitted {inputMode, kind}`, `voice_transcribed`, `put_into_words`, `clarify_answer {index, skipped}`, `summary_accept` / `summary_edit` / `summary_explain {reasons}` / `summary_reopen`, `something_missing`, `fair`, `want_options {taps}`, `want_suggestion {taps}`
+- **Steps:** `check_in {cooldown}` (never the rating), `side_submitted {inputMode, kind}`, `put_into_words`, `clarify_answer {index, skipped}`, `summary_accept` / `summary_edit` / `summary_explain {reasons}` / `summary_reopen`, `something_missing`, `fair`, `want_options {taps}`, `want_suggestion {taps}`
 - **Plan:** `choice {kind}`, `plan_edit {tidied, merged}`, `plan_clash`, `plan_agree`
 - **Pauses:** `pause {kind, during}`, `leave`, `ready`, `resume {to, after, pausedMs}`
 - **Calm and safety:** `heat_suggested` / `heat_accepted` / `heat_dismissed`, `safety_stop {source}`
@@ -534,8 +528,8 @@ Review by hand that the meaning is preserved, the script is mirrored and there's
 - The provider with **mock mode first** (`LLM_MOCK`, `lib/llm/mocks.ts`), then model routing, the daily budget (`llmUsage`), per-minute pacing, retry and fallback, and logging (§9.2).
 - Schemas and prompts for clarify, summarize_own, rewrite_own, shared_view and entry_check.
 - The local safety keyword screen (§9.3).
-- Run the fixtures with `LLM_MOCK=false` **in small batches** (≤ 15 calls a day on the free tier) and save the results to `tests/fixtures/results-<date>.md`.
-- **Done:** with `LLM_MOCK=true` the whole flow runs with zero Gemini calls. A simulated 429 shows the break message and recovers.
+- Run the fixtures with `LLM_MOCK=false` **in small batches** and save the results to `tests/fixtures/results-<date>.md`.
+- **Done:** with `LLM_MOCK=true` the whole flow runs with zero AI calls. A simulated 429 shows the break message and recovers.
 </details>
 
 <details><summary><b>M6: Core loop (minimum demoable prototype)</b></summary>
@@ -559,8 +553,8 @@ Review by hand that the meaning is preserved, the script is mirrored and there's
 
 | # | Question | Current default |
 |---|---|---|
-| D1 | **Enable billing before the pilot?** The free tier is only about 40 calls a day (§9.1), which can't support the study. Paid also helps the privacy wording: the paper says "no-retention", but free-tier content may be used by Google. Verify the paid-tier terms before citing them. | **Recommended: yes**, Tier 1 with a $40 budget alert. Until then, keep the first-run notice (§8.9). |
-| D2 | Study size: the paper says 10–12 couples; the current plan is about 7. On the free tier alone, only about 1–2 couples are possible. | The seed script takes `--count`. |
+| D1 | ~~Enable Gemini billing before the pilot?~~ **Resolved 2026-12-24:** paid OpenRouter instead; requests use `data_collection: "deny"`. Verify OpenRouter's and the routed providers' data terms before citing "no-retention" in the paper. | Set a credit limit on the key. |
+| D2 | Study size: the paper says 10–12 couples; the current plan is about 7. AI quota is no longer the limit (§9.1). | The seed script takes `--count`. |
 | D3 | Account labels: the team suggested "male/female" accounts. The spec uses neutral **A/B** so gender isn't encoded in logs or the UI, and each user may set an optional nickname. Keep A/B? | A/B plus an optional nickname. |
 | D4 | Should users be able to change the given password? | Off; *should-have*. |
 | D5 | Verify the help directory numbers. | Not yet verified. |
@@ -588,7 +582,7 @@ Review by hand that the meaning is preserved, the script is mirrored and there's
 - [x] DR1: no AI output until both submit. *(M6, `tests/core.test.ts`: no AI call at all until both have shared.)*
 - [x] DR2: the shared view is blocked until both confirm; an edit shows only a marker. *(M6, `core.test.ts` and `privacy.test.ts`.)*
 - [ ] DR3: options and suggestion each need both taps; 10 sampled outputs have no verdict or blame. *(Both taps: verified in M7, `tests/options.test.ts`. The 10 sampled real outputs are planned for the next fixture batch.)*
-- [ ] DR4: login to session start takes 4 taps or fewer for the joining partner; voice works on Android Chrome. *(2 taps to join: M3. Voice works end to end in headless Chrome with a fake microphone (M10). Still to try on a real Android phone.)*
+- [ ] DR4: login to session start takes 4 taps or fewer for the joining partner. *(2 taps to join: M3. Voice was built in M10 but is off since 2026-12-24: the model is text-only.)*
 - [x] DR5: either partner can pause or leave in any active state; a safety cue triggers a private help screen and the partner sees no reason. *(Pause/leave: M4, `tests/session.test.ts`. Safety cue: M8, `tests/safety.test.ts`.)*
 - [x] DR6: a session closed without a joint save leaves only `events` and `surveys`; `privacy.test.ts` passes. *(M9, `tests/wrapup.test.ts`: no content document is left; the session document keeps no note. `privacy.test.ts` runs through to the close.)*
 - [ ] DR7: B sees A's own note on the join screen; Not now is gentle.
@@ -597,11 +591,11 @@ Review by hand that the meaning is preserved, the script is mirrored and there's
 - [x] DR10: notifications are low by default; the anti-dependency note appears at wrap-up. *(The note: M9, screen 16. The setting defaults to Low (M10). The app sends no push notifications at all.)*
 
 **Reliability and quota**
-- [ ] With `LLM_MOCK=true`, a full session makes **zero** Gemini calls. *(Verified through shared_review (M5/M6, `core.test.ts`); re-check once M7–M9 add the later steps.)*
+- [ ] With `LLM_MOCK=true`, a full session makes **zero** AI calls. *(Verified through shared_review (M5/M6, `core.test.ts`); re-check once M7–M9 add the later steps.)*
 - [x] A forced 429 shows the "short break" message, keeps all input, and recovers via retry or fallback. *(M5, `core.test.ts`.)*
-- [x] When `LLM_DAILY_BUDGET` is reached, calls skip to the fallback; when both models are spent, Home shows the "resting" message and Start is disabled. *(M5 + M8: `llm.test.ts`, `safety.test.ts`; the start route also refuses with 503.)*
+- [x] When `LLM_OPENROUTER_DAILY_BUDGET` is reached, calls skip to the fallback; when both models are spent, Home shows the "resting" message and Start is disabled. *(M5 + M8: `llm.test.ts`, `safety.test.ts`; the start route also refuses with 503.)*
 - [x] If the AI is unavailable, the local safety keyword screen still triggers `safety_stop` on a test phrase. *(M8, `safety.test.ts`.)*
-- [ ] A full real session uses **11 or fewer** Gemini calls (checked in `llmUsage`). *(In mock mode a full session with options and a suggestion makes exactly 11 calls (M9, `wrapup.test.ts`). Still to confirm with real calls.)*
+- [ ] A full real session uses **11 or fewer** AI calls (checked in `llmUsage`). *(In mock mode a full session with options and a suggestion makes exactly 11 calls (M9, `wrapup.test.ts`). Still to confirm with real calls.)*
 - [ ] Works on a slow 3G throttle; polling resumes after a network drop.
 - [ ] At least 3 meaningful tasks are demoable end to end (§1).
 

@@ -5,7 +5,7 @@
 //   npm run fixtures -- --step shared_view --ids p01 --real
 //   npm run fixtures -- --step options --ids p01,p02 --real      (DR3: check for verdicts or blame)
 //
-// Without --real it uses the mocks (no Gemini calls). With --real it sets
+// Without --real it uses the mocks (no AI calls). With --real it sets
 // LLM_MOCK=false for this run only, and still goes through the daily budget,
 // pacing and retry rules. At most 15 items per run (free tier: ≤ 15 calls a day, §12 M5).
 import { readFileSync, appendFileSync, existsSync, writeFileSync } from "node:fs";

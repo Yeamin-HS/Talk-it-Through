@@ -94,9 +94,6 @@ const MOCKS: { [S in Step]: (i: Inputs[S]) => Output<S> } = {
     },
   }),
 
-  // No audio is listened to in mock mode: a fixed Banglish sentence.
-  transcribe: () => ({ text: "Ami chai amra eksathe plan kori, last minute e na." }),
-
   // Safety from the keyword screen; "high" heat for shouting (!!! or three words in capitals).
   entry_check: (i) => {
     const flag = screenText(i.text);

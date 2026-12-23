@@ -3,17 +3,20 @@
 > Quick snapshot of where the prototype is. Full spec: [Project-talk-it-through.md](Project-talk-it-through.md).
 > Update this file after every milestone (together with the Status tracker in the spec).
 
-**Last updated:** 2026-12-19
+**Last updated:** 2026-12-24
 
 ---
 
 ## 🟨 Now
 
 **M12 (polish and pilot checklist) is in progress.**
-- Done (2026-12-19): [PILOT_CHECKLIST.md](PILOT_CHECKLIST.md), written for a pilot on the **free Gemini tier**. That allows about 3 full sessions a day for everyone together, and the quota day resets at 2 pm Bangladesh time.
+- Done (2026-12-19): [PILOT_CHECKLIST.md](PILOT_CHECKLIST.md), first written for the free Gemini tier; updated 2026-12-24 for OpenRouter (no daily quota limit; credits are the limit).
 - Done (2026-12-19): 3 pilot couples, **C81–C83**, seeded. Their passwords are in `credentials/couples-2026-12-19.csv`. The study keeps `C01` onward, so pilot data stays separate, and `C90` is the team's demo couple.
 - Still to do: error states on every screen, the 3G throttle test, and checking that polling resumes after a network drop.
 - Notifications are already Low by default, and the anti-dependency note is already shown (DR10).
+- Done (2026-12-23): **Leave now ends the session (T3 changed at the team's request).** Leave, in the session bar and on the Pause screen, ends the session for both, from any active or paused state. An optional **Keep the summary and plan** toggle is off by default and appears only once something shared exists. Without it, the session closes and all content is purged; the partner sees "X left the session". With it, the partner gets wrap-up with that note and the leaver's "save" choice, and it's kept only if they choose it too (§8.3). Wrap-up still closes itself after 10 minutes. Once a partner has left, Pause is hidden and refused, and "Delete for both" is hidden. `leave` event: `{ during, keep }`. Code: `lib/session/machine.ts` (→ closed / → wrap_up via `left`), `leave()` in `lib/session/store.ts`, `LeaveSheet`, `WrapUp`, `PauseScreen`. `machine.test.ts` 17/17, `session.test.ts` 12/12, `npm test` 118/118. Leave sheet, partner wrap-up and partner ended screen checked at 390 and 1280. **Note for the paper:** T3 now differs from the paper's "pause, not a hard end".
+- Done (2026-12-24): **Gemini removed; OpenRouter is the only AI provider.** `lib/llm/provider.ts` has one transport (OpenRouter over plain `fetch`); the `LLM_PROVIDER` switch, all `GEMINI_*` settings, `LLM_DAILY_BUDGET` / `LLM_RPM` / `LLM_TRANSCRIBE_*` and the `@google/genai` package are gone. Settings: `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` (now `openai/gpt-oss-120b`), optional `OPENROUTER_FALLBACK_MODEL` / `OPENROUTER_CHECK_MODEL` / `OPENROUTER_REASONING_EFFORT`, `LLM_OPENROUTER_DAILY_BUDGET`, `LLM_OPENROUTER_RPM`, `LLM_QUOTA_RESET_UTC`. **Voice is off** (DR4 limitation): the model is text-only, so the transcribe step, `/api/session/[id]/transcribe`, `VoiceButton` and `voice.test.ts` were removed, and screen 08 has typing only. The consent screen and first-run notice now name OpenRouter (EN + BN; **the Bangla should be checked by a native speaker**). Live check on the real key: valid; `entry_check` and `clarify` in Banglish returned schema-valid JSON in about 3 s. Older notes below that mention Gemini or voice are history.
+- Done (2026-12-23): **LLM plan B (§9.4).** The Gemini free-tier limit was reached, so `LLM_PROVIDER=openrouter` now sends every text step to an OpenRouter model (`OPENROUTER_MODEL`, e.g. `openai/gpt-oss-20b`, paid). It uses plain `fetch` (no new dependency), JSON-schema output and `data_collection: "deny"`, and has its own cap (`LLM_OPENROUTER_DAILY_BUDGET`, default 500; `LLM_OPENROUTER_RPM`, default 20). Voice transcription stays on Gemini because gpt-oss-20b is text-only. `llm.test.ts` 14/14. **Still to do:** rerun the language fixtures with `npm run fixtures -- --real` (Banglish quality may drop), and decide the wording of the consent and first-run notice (§8.9). It still says "Google Gemini", but text now goes to OpenRouter.
 
 M11 is done: every §11 event is logged (no content), and the research team can download events and surveys as CSV. UI follows `design/DESIGN.md` + `design/screens/` (see "Design" below).
 

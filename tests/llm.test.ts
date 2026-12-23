@@ -1,6 +1,6 @@
 // LLM layer (spec §9.2, §9.3, M5): mock mode, retry, fallback, daily budget,
-// pacing and content-free logging. No network: a fake transport stands in for
-// Gemini. Needs the database (llmUsage, llmPace, events).
+// pacing and content-free logging. No network: a fake transport (or a fake fetch)
+// stands in for OpenRouter. Needs the database (llmUsage, llmPace, events).
 //   npm run test:llm
 import { after, before, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
@@ -39,7 +39,9 @@ after(async () => {
   await closeDb();
 });
 beforeEach(async () => {
-  Object.assign(process.env, { GEMINI_MODEL: MAIN, GEMINI_FALLBACK_MODEL: FALLBACK, LLM_DAILY_BUDGET: "18", LLM_RPM: "4" });
+  Object.assign(process.env, {
+    OPENROUTER_MODEL: MAIN, OPENROUTER_FALLBACK_MODEL: FALLBACK, OPENROUTER_CHECK_MODEL: "", LLM_OPENROUTER_DAILY_BUDGET: "18", LLM_OPENROUTER_RPM: "4",
+  });
   await cleanup();
 });
 async function cleanup() {
@@ -50,7 +52,7 @@ async function cleanup() {
   }
 }
 
-/** A fake Gemini: each call takes the next scripted reply for its model. */
+/** A fake model: each call takes the next scripted reply for its model. */
 function script(replies: Record<string, ({ status: number; body: string } | string)[]>) {
   const calls: string[] = [];
   const t: Transport = async ({ model }) => {
@@ -99,7 +101,7 @@ test("429 is retried (respecting retryDelay) and then succeeds", async () => {
 });
 
 test("main keeps failing → fallback model; both fail → LlmUnavailable", async () => {
-  process.env.LLM_RPM = "20"; // 13 calls in this test
+  process.env.LLM_OPENROUTER_RPM = "20"; // 13 calls in this test
   const fail = Array.from({ length: 4 }, () => err429());
   let calls = script({ [MAIN]: [...fail] });
   await callLLM("clarify", input);
@@ -124,7 +126,7 @@ test("invalid output is retried once, then the fallback is used", async () => {
 });
 
 test("daily budget reached → skip to the fallback without calling the main model", async () => {
-  process.env.LLM_DAILY_BUDGET = "3";
+  process.env.LLM_OPENROUTER_DAILY_BUDGET = "3";
   await db.collection("llmUsage").insertOne({ _id: `${quotaDay()}|${MAIN}` as never, day: quotaDay(), model: MAIN, count: 3 });
   const calls = script({});
   await callLLM("clarify", input);
@@ -133,7 +135,7 @@ test("daily budget reached → skip to the fallback without calling the main mod
 });
 
 test("§9.3.5: the assistant rests only when both models' budgets are spent, until the quota resets", async () => {
-  process.env.LLM_DAILY_BUDGET = "3";
+  process.env.LLM_OPENROUTER_DAILY_BUDGET = "3";
   process.env.LLM_QUOTA_RESET_UTC = "08:00";
   script({});
   const spend = (model: string) =>
@@ -162,29 +164,54 @@ test("memory (T5): a remembered session reaches the shared prompts only when giv
   assert.ok(opts.user.includes("<remembered>") && opts.system.includes("background"));
 });
 
-test("transcribe uses GEMINI_TRANSCRIBE_MODEL with its own daily budget, then the fallback", async () => {
-  const TR = `test-transcribe-${process.pid}`;
-  process.env.GEMINI_TRANSCRIBE_MODEL = TR;
-  process.env.LLM_DAILY_BUDGET = "1";
-  process.env.LLM_TRANSCRIBE_DAILY_BUDGET = "5";
+test("OpenRouter request: JSON schema, no data collection, Retry-After respected, fenced JSON read", async () => {
+  const OR = `test-or-main-${process.pid}`;
+  const CHECK = `test-or-check-${process.pid}`;
+  const realFetch = globalThis.fetch;
+  Object.assign(process.env, { OPENROUTER_MODEL: OR, OPENROUTER_FALLBACK_MODEL: "", OPENROUTER_API_KEY: "test-key", LLM_MOCK: "false" });
+  const sent: { url: string; auth: string; body: Record<string, any> }[] = [];
+  const replies = [
+    new Response('{"error":{"message":"rate limited"}}', { status: 429, headers: { "retry-after": "0.01" } }),
+    new Response(JSON.stringify({
+      choices: [{ message: { content: '```json\n{"questions":[]}\n```' } }],
+      usage: { prompt_tokens: 12, completion_tokens: 3 },
+    })),
+  ];
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    sent.push({ url, auth: new Headers(init.headers).get("authorization") ?? "", body: JSON.parse(String(init.body)) });
+    return replies.shift()!;
+  }) as typeof fetch;
+  setTransportForTests(null);
   try {
-    assert.deepEqual(modelsFor("transcribe"), [TR, FALLBACK]);
-    assert.deepEqual(modelsFor("clarify"), [MAIN, FALLBACK], "text steps don't use it");
-    // The text budget (1) is spent on the transcribe model, but its own budget (5) is not.
-    await db.collection("llmUsage").insertOne({ _id: `${quotaDay()}|${TR}` as never, day: quotaDay(), model: TR, count: 3 });
-    const calls = script({ [TR]: [JSON.stringify({ text: "Ami bhalo achi" })] });
-    assert.deepEqual(await callLLM("transcribe", { audio: "AAAA", mimeType: "audio/webm" }), { text: "Ami bhalo achi" });
-    assert.deepEqual(calls, [TR]);
+    assert.deepEqual(modelsFor("clarify"), [OR]);
+    assert.deepEqual(modelsFor("entry_check"), [OR], "no OPENROUTER_CHECK_MODEL → main model");
+    process.env.OPENROUTER_CHECK_MODEL = CHECK;
+    assert.deepEqual(modelsFor("entry_check"), [CHECK]);
+    assert.deepEqual(modelsFor("clarify"), [OR], "the check model is for entry_check only");
+    assert.deepEqual(await callLLM("clarify", input), { questions: [] });
+    assert.equal(sent.length, 2, "the 429 is retried");
+    const { url, auth, body } = sent[1];
+    assert.equal(url, "https://openrouter.ai/api/v1/chat/completions");
+    assert.equal(auth, "Bearer test-key");
+    assert.equal(body.model, OR);
+    assert.equal(body.messages[0].role, "system");
+    assert.equal(body.response_format.type, "json_schema");
+    assert.equal(body.provider.data_collection, "deny");
+    const ok = await db.collection("events").findOne({ event: "llm_call", "meta.model": OR, "meta.ok": true });
+    assert.equal(ok?.meta.tokensIn, 12);
+    assert.ok(!JSON.stringify(ok).includes(SECRET), "no content in the log");
   } finally {
-    await db.collection("llmUsage").deleteMany({ model: TR });
-    await db.collection("llmPace").deleteOne({ _id: TR as never });
-    await db.collection("events").deleteMany({ "meta.model": TR });
-    delete process.env.LLM_TRANSCRIBE_DAILY_BUDGET;
+    globalThis.fetch = realFetch;
+    for (const k of ["OPENROUTER_API_KEY", "OPENROUTER_CHECK_MODEL"]) delete process.env[k];
+    process.env.LLM_MOCK = "true";
+    await db.collection("llmUsage").deleteMany({ model: OR });
+    await db.collection("llmPace").deleteOne({ _id: OR as never });
+    await db.collection("events").deleteMany({ "meta.model": OR });
   }
 });
 
 test("pacing: a full minute waits for the oldest slot to free up", async () => {
-  process.env.LLM_RPM = "2";
+  process.env.LLM_OPENROUTER_RPM = "2";
   const now = Date.now();
   await db.collection("llmPace").insertOne({
     _id: MAIN as never,

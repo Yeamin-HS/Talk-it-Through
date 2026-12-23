@@ -1,5 +1,5 @@
 // Output schemas for each LLM step (spec §9.5). Every response is validated
-// with zod; Gemini also gets a JSON schema (structured output). No "@/"
+// with zod; the model also gets a JSON schema (structured output). No "@/"
 // imports, so scripts and tests can load this with plain Node.
 import { z } from "zod";
 
@@ -54,8 +54,6 @@ export const SCHEMAS = {
   plan_tidy: z.object({ tidied: text(2000) }),
   // Plan-together mode: both private idea lists → overlaps, differences, a starting plan (per person, DR8).
   plan_overlap: z.object({ forA: Overlap, forB: Overlap.optional() }),
-  // A voice note → text (DR4, DR8). May be empty if nothing could be heard.
-  transcribe: z.object({ text: z.string().trim().max(4000) }),
   // Heat and safety in one call (spec §9.2), on every submitted entry (lib/session/ai.ts).
   entry_check: z.object({
     heat: z.enum(["low", "medium", "high"]),
@@ -73,7 +71,7 @@ export type OptionOut = z.infer<typeof Option>;
 export type SuggestionOut = z.infer<typeof Suggestion>;
 export type OverlapOut = z.infer<typeof Overlap>;
 
-// Keys Gemini's responseJsonSchema accepts; others (minLength, maxLength, $schema…) are dropped.
+// The JSON-schema keys sent to the model; others (minLength, maxLength, $schema…) are dropped (zod checks those).
 const KEEP = new Set(["type", "properties", "required", "items", "enum", "minItems", "maxItems", "minimum", "maximum", "description", "anyOf"]);
 
 function clean(node: unknown): unknown {
@@ -87,7 +85,7 @@ function clean(node: unknown): unknown {
   return out;
 }
 
-/** The JSON schema sent to Gemini for a step. */
+/** The JSON schema sent to the model for a step. */
 export function jsonSchemaFor(step: Step): unknown {
   return clean(z.toJSONSchema(SCHEMAS[step], { io: "input", unrepresentable: "any" }));
 }

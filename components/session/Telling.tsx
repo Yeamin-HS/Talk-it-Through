@@ -10,12 +10,11 @@ import { TextArea } from "@/components/ui/TextArea";
 import { SIDE_MAX } from "@/lib/session/machine";
 import type { SessionView } from "@/lib/session/views";
 import { Caption, Working, type Act } from "./CoreBits";
-import { VoiceButton } from "./VoiceButton";
 
 // Screen 08 "Tell your side" (spec §7.3 telling, DR1, DR2, DR4). Private: nothing goes
 // to the partner. The draft is kept in this tab only (sessionStorage), never on the server.
 // In plan-together mode the same screen collects a private list of ideas (screen 22 follows).
-// "Tap to speak" adds a transcribed voice note to the draft (§8.6: the audio isn't kept).
+// Typing only: voice input (DR4) is off since Gemini was removed (2026-12-24).
 export function Telling({ view, act }: { view: SessionView; act: Act }) {
   const p = view.partner;
   const key = `tit-draft-${view.id}`;
@@ -23,24 +22,11 @@ export function Telling({ view, act }: { view: SessionView; act: Act }) {
   const [undo, setUndo] = useState<string | null>(null);
   const [assist, setAssist] = useState<"idle" | "busy" | "break">("idle");
   const [busy, setBusy] = useState(false);
-  const [voice, setVoice] = useState(false); // any of this draft was spoken (logged as input mode, §11)
   const plan = view.topicType === "plan";
 
   useEffect(() => {
     setText(sessionStorage.getItem(key) ?? "");
-    setVoice(sessionStorage.getItem(`${key}-voice`) === "1");
   }, [key]);
-  function addSpoken(t: string) {
-    // Functional update: the user may have typed while the note was being transcribed.
-    setText((prev) => {
-      const next = prev.trim() ? `${prev.trimEnd()}${plan ? "\n" : " "}${t}` : t;
-      sessionStorage.setItem(key, next);
-      return next;
-    });
-    setUndo(null);
-    setVoice(true);
-    sessionStorage.setItem(`${key}-voice`, "1");
-  }
   function change(t: string) {
     setText(t);
     setUndo(null);
@@ -65,10 +51,7 @@ export function Telling({ view, act }: { view: SessionView; act: Act }) {
 
   async function share() {
     setBusy(true);
-    if (await act({ type: "submit_side", text, inputMode: voice ? "voice" : "typed" })) {
-      sessionStorage.removeItem(key);
-      sessionStorage.removeItem(`${key}-voice`);
-    }
+    if (await act({ type: "submit_side", text, inputMode: "typed" })) sessionStorage.removeItem(key);
     setBusy(false);
   }
 
@@ -130,14 +113,13 @@ export function Telling({ view, act }: { view: SessionView; act: Act }) {
         minHeight={150}
         placeholder={plan ? "Visit Amma on day 1\nA quiet dinner, just us two…" : "What happened, how it felt, what you need…"}
       />
-      <div className="flex flex-wrap gap-3">
-        <VoiceButton sessionId={view.id} onText={addSpoken} disabled={busy || assist === "busy"} />
-        {!plan && (
+      {!plan && (
+        <div className="flex flex-wrap gap-3">
           <PillButton variant="ai" icon="sparkle-24-ink" loading={assist === "busy"} onClick={putIntoWords} disabled={!text.trim() || assist === "busy" || busy}>
             {assist === "busy" ? "Rewording…" : "Help me put this into words"}
           </PillButton>
-        )}
-      </div>
+        </div>
+      )}
       {undo !== null && (
         <div className="flex items-center gap-3">
           <div className="min-w-0 flex-1">

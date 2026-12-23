@@ -88,10 +88,10 @@ test("cool-down: high tension pauses both; both ready → back to check_in", asy
   assert.equal((await (await act(B, { type: "check_in", rating: 1 })).json()).state, "telling");
 });
 
-test("either partner can pause and leave in every active state; resume needs both", async () => {
+test("either partner can pause in every active state; resume needs both", async () => {
   for (const state of ACTIVE_STATES) {
     await sessions().updateOne({ _id: new ObjectId(id) }, { $set: { state }, $unset: { pause: "", prevState: "" } });
-    for (const [who, partner, action] of [[A, B, "pause"], [B, A, "leave"]] as const) {
+    for (const [who, partner, action] of [[A, B, "pause"], [B, A, "pause"]] as const) {
       await beat(A);
       await beat(B);
       const p = await (await act(who, { type: action })).json();
@@ -104,15 +104,54 @@ test("either partner can pause and leave in every active state; resume needs bot
   }
 });
 
-test("Leave pauses gently; the partner sees who left, and the leaver can come back", async () => {
-  await act(A, { type: "leave" });
-  const b = await view(B);
-  assert.deepEqual([b.state, b.pause.kind, b.pause.byMe], ["paused", "leave", false]);
-  // A's Home still offers the open session.
-  const home = await (await A.post("/api/presence")).json();
-  assert.deepEqual([home.session.id, home.session.state], [id, "paused"]);
-  // Leaving again while paused (B) is allowed; the session stays paused.
-  assert.equal((await (await act(B, { type: "leave" })).json()).state, "paused");
+test("Leave ends the session for both in every active state; nothing is kept by default", async () => {
+  for (const state of ACTIVE_STATES) {
+    const couple = await db.collection("couples").findOne({ code: "C994" });
+    await sessions().updateOne({ _id: new ObjectId(id) }, { $set: { state, open: true }, $unset: { closedAt: "", left: "", prevState: "" } });
+    const a = await (await act(A, { type: "leave" })).json();
+    assert.deepEqual([a.state, a.left], ["closed", { byMe: true, keep: false }], `leave in ${state}`);
+    const b = await view(B);
+    assert.deepEqual([b.state, b.left, b.saved], ["closed", { byMe: false, keep: false }, null], `B after leave in ${state}`);
+    assert.equal(await sessions().countDocuments({ coupleId: couple!._id, open: true }), 0, "no open session left");
+  }
+  assert.equal((await act(B, { type: "leave" })).status, 409, "can't leave a closed session");
+  const ev = await db.collection("events").findOne({ sessionId: new ObjectId(id), event: "leave" });
+  assert.equal(ev?.meta.keep, false);
+});
+
+test("Leave while paused ends it too; keep is ignored while nothing shared exists", async () => {
+  await act(A, { type: "pause" });
+  const b = await (await act(B, { type: "leave", keep: true })).json();
+  assert.deepEqual([b.state, b.left, b.canKeep], ["closed", { byMe: true, keep: false }, false]);
+  assert.deepEqual([(await view(A)).state, (await view(A)).left.byMe], ["closed", false]);
+});
+
+test("Leave with keep: the partner decides in wrap-up; kept only if both choose it (§8.3)", async () => {
+  const toShared = (sid: string) =>
+    sessions().updateOne({ _id: new ObjectId(sid) }, { $set: { state: "shared_review", sharedAt: new Date() } });
+  await toShared(id);
+  assert.equal((await view(A)).canKeep, true);
+  const a = await (await act(A, { type: "leave", keep: true })).json();
+  assert.deepEqual([a.state, a.me.done, a.me.saveChoice], ["wrap_up", true, "save"]);
+  let b = await view(B);
+  assert.deepEqual([b.state, b.left, b.partner.saveChoice, b.me.done], ["wrap_up", { byMe: false, keep: true }, "save", false]);
+  assert.equal((await act(B, { type: "pause" })).status, 409, "no pause once a partner has left");
+  assert.equal((await act(A, { type: "leave" })).status, 409, "the leaver has already finished");
+  await act(B, { type: "save_choice", choice: "save" });
+  b = await (await act(B, { type: "finish" })).json();
+  assert.equal(b.state, "closed");
+  assert.deepEqual(b.saved, { remember: false, forgotBy: null }, "both chose to keep it");
+
+  // The partner says no → nothing is kept.
+  const couple = await db.collection("couples").findOne({ code: "C994" });
+  await sessions().deleteMany({ coupleId: couple!._id });
+  id = (await (await A.post("/api/session/start", { topicType: "disagreement" })).json()).id;
+  await beat(A);
+  await B.post(`/api/session/${id}/join`);
+  await toShared(id);
+  await act(B, { type: "leave", keep: true });
+  const done = await (await act(A, { type: "finish" })).json();
+  assert.deepEqual([done.state, done.saved], ["closed", null], "A didn't choose to keep it");
 });
 
 test("offline: notice after 45 s, auto-pause after 2 minutes, then resume", async () => {

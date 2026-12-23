@@ -33,8 +33,6 @@ export interface Inputs {
     b: { name: string; ideas: string; reader: Reader };
     memory?: string;
   };
-  /** A voice note, base64. Never stored (§8.6). */
-  transcribe: { audio: string; mimeType: string };
   entry_check: { text: string };
 }
 
@@ -196,14 +194,6 @@ ${readerRules(i.reader)}`),
       user: `${topicLine(i.topic)}\n\n${tag("ideas_a", i.a.ideas)}\n\n${tag("ideas_b", i.b.ideas)}${memoryTag(i.memory)}`,
     };
   },
-
-  transcribe: () => ({
-    system: system(`Task: transcribe the attached voice note, word for word, so the speaker can read and edit it.
-- Write Bangla speech in Bangla script and English speech in English. Keep mixed speech mixed, as it was said.
-- Don't translate, summarise, correct or add anything. Leave out filler sounds.
-- If nothing can be heard, return an empty "text".`),
-    user: "Transcribe this voice note.",
-  }),
 
   entry_check: (i) => ({
     system: system(`Task: safety and heat check of one message (Bangla, English or Banglish).

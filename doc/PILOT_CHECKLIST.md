@@ -1,7 +1,7 @@
 # Pilot checklist
 
 > For the research team running the pilot. Tick each box as you go.
-> **This version is for the free Gemini tier** (billing is not enabled yet, D1 in the spec §13).
+> **The AI runs on OpenRouter** (paid credits, model `openai/gpt-oss-120b`; updated 2026-12-24, Gemini removed). Voice input is off: typing only.
 > Spec: [Project-talk-it-through.md](Project-talk-it-through.md). Current state: [CurrentState.md](CurrentState.md).
 
 **Pilot couples:** C81, C82, C83 (created 2026-12-19). Their passwords are in `credentials/couples-2026-12-19.csv`.
@@ -9,13 +9,13 @@ The study will use `C01` onwards, so pilot data stays separate. `C90` is the tea
 
 ---
 
-## What the free tier means for the pilot
+## What the AI setup means for the pilot
 
-- **About 3 full sessions a day, for all couples together.** The app allows 18 AI calls a day on the main model and 18 on the fallback (`LLM_DAILY_BUDGET`), and one full session uses about 11. When both are used up, Home says *"The assistant is resting"* and nobody can start a session until the quota resets.
-- **The day resets at 2:00 pm Bangladesh time** (`LLM_QUOTA_RESET_UTC=08:00`, i.e. midnight Pacific). So a "quota day" runs from 2 pm to 2 pm, not midnight to midnight. Confirm the reset time in AI Studio (step 1.3).
-- **Voice has its own, bigger quota** (about 300 a day), so voice notes don't use up session calls.
-- **Expect some waiting.** Calls are paced to 4 a minute per model. When both partners submit together, one of them may wait a little longer for the AI.
-- **Google may use what people type on the free tier.** The app already shows this notice on first login (spec §8.9). Tell pilot couples this in person too (step 3), and don't run the real study on the free tier.
+- **No small daily quota any more.** The app's own cap is `LLM_OPENROUTER_DAILY_BUDGET` calls per model per day (default 500; one full session uses about 11). If it is ever reached, Home says *"The assistant is resting"* until the next budget day.
+- **The budget day resets at 2:00 pm Bangladesh time** (`LLM_QUOTA_RESET_UTC=08:00`).
+- **Credits are the real limit.** If the OpenRouter credits run out, calls fail and couples see "The assistant needs a short break". Check the balance before each pilot day (step 1.3).
+- **Calls are paced** to `LLM_OPENROUTER_RPM` a minute (default 20), far above what a few couples need.
+- **Typing only.** Voice notes are off (the model can't hear audio).
 
 ---
 
@@ -28,27 +28,26 @@ The study will use `C01` onwards, so pilot data stays separate. `C90` is the tea
 
 ### 1.2 Vercel settings (Project → Settings → Environment Variables, Production)
 - [ ] `LLM_MOCK=false` (real AI). **With `true`, every answer is canned and the pilot means nothing.**
-- [ ] `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL`, `GEMINI_CHECK_MODEL`, `GEMINI_TRANSCRIBE_MODEL` are all set. On the free tier, `GEMINI_CHECK_MODEL` is the **same** ID as `GEMINI_MODEL`.
-- [ ] `LLM_DAILY_BUDGET=18`, `LLM_RPM=4`, `LLM_QUOTA_RESET_UTC=08:00`.
+- [ ] `OPENROUTER_API_KEY` and `OPENROUTER_MODEL` are set (`OPENROUTER_FALLBACK_MODEL` and `OPENROUTER_CHECK_MODEL` are optional).
+- [ ] `LLM_OPENROUTER_DAILY_BUDGET`, `LLM_OPENROUTER_RPM` (optional) and `LLM_QUOTA_RESET_UTC=08:00`. Old `GEMINI_*`, `LLM_DAILY_BUDGET` and `LLM_RPM` variables are no longer read and can be deleted.
 - [ ] `ADMIN_EXPORT_TOKEN` is a long random value (at least 16 characters, e.g. from `openssl rand -base64 32`). Keep it in the team password manager, not in chat.
 - [ ] `SESSION_COOKIE_SECRET` is set, and `STUDY_MODE=true`.
 - [ ] After changing any variable, **redeploy** (Vercel only reads them at deploy time).
 - [ ] Open `<app-url>/api/health`. It should show `"db": "ok"`.
 
-### 1.3 Gemini quota
-- [ ] Open the AI Studio rate-limit page and check that the free-tier limits still match spec §9.1 (20 requests a day for each Flash model). If they changed, update §9.1 and `LLM_DAILY_BUDGET` (keep it 2 below the real limit).
-- [ ] Confirm when the daily quota resets and that `LLM_QUOTA_RESET_UTC` matches.
+### 1.3 OpenRouter credits
+- [ ] On openrouter.ai, check the credit balance and set a **credit limit on the API key** (the hard spending stop).
+- [ ] Check that the model in `OPENROUTER_MODEL` is still listed and has providers that support structured outputs.
 
 ### 1.4 Tests (on a developer laptop)
 - [ ] Start the dev server with `LLM_MOCK=true` in `.env.local`, then run `npm test`. Everything should pass.
-  **Never run the tests with `LLM_MOCK=false`:** they would use up the day's real quota.
+  **Never run the tests with `LLM_MOCK=false`:** they would make real, paid AI calls.
 - [ ] `npm run typecheck` and `npm run build` pass.
 
 ### 1.5 Team dry run (real AI, before any pilot couple)
 Two team members, using **C90**, each on their own phone:
 - [ ] Log in, accept consent, start a session, and the other joins from Home.
 - [ ] Go through a whole session: check-in → telling → questions → own summary → shared view → options → plan → wrap-up → survey.
-- [ ] Try one voice note on an **Android phone in Chrome** (still open: DR4).
 - [ ] Try Pause, Leave and coming back.
 - [ ] Type a clearly fake safety phrase in one entry and check that the writer sees the help screen and the partner only sees "paused". *(Do this last: it ends the session.)*
 - [ ] Afterwards, count the AI calls for the day in the `llmUsage` collection in Atlas. A full session should use **11 or fewer** (open §14 check).
@@ -81,11 +80,11 @@ Recruitment rule (spec §8.10): adults 18+ only, and couples reporting violence 
 
 ---
 
-## 4. Scheduling (free tier)
+## 4. Scheduling
 
-- [ ] **At most 3 full sessions in one quota day** (2 pm to 2 pm), counting the team's own tests.
-- [ ] Plan **one session per couple per day**, at different times, e.g. C81 at 4 pm, C82 at 7 pm, C83 at 9 pm.
-- [ ] Don't test on the live app on a pilot day: it uses the same quota.
+- [ ] Quota no longer limits how many sessions run a day. Couples can run sessions at the same time.
+- [ ] Plan **one session per couple per day**, so each session gets full attention from the team.
+- [ ] Testing on the live app on a pilot day is fine, but it spends real credits.
 - [ ] Suggested length: 3 days, so each couple has 2–3 sessions, with at least one "Plan together" session among them.
 
 | Day | C81 | C82 | C83 |
@@ -103,7 +102,7 @@ Recruitment rule (spec §8.10): adults 18+ only, and couples reporting violence 
 - [ ] How long until both were in the session after the first one started.
 - [ ] Any wait that felt long ("short break" message, slow AI, partner's screen lagging behind).
 - [ ] Anything confusing, any error message, any screen that looked broken (a screenshot helps, but only if it shows no one's words).
-- [ ] Whether they used Pause, Leave, voice, Help.
+- [ ] Whether they used Pause, Leave, Help.
 - [ ] What they said afterwards about how it felt (a short chat or call, with their consent).
 
 ### If something goes wrong
@@ -129,8 +128,8 @@ Recruitment rule (spec §8.10): adults 18+ only, and couples reporting violence 
 ## 6. After the pilot
 
 - [ ] Summarise what you noted (section 5) and the survey answers: what to fix, what confused people, where it lagged.
-- [ ] Tick what the pilot confirmed in spec §14: 11 or fewer real calls, voice on Android (DR4), the join screen note and a gentle "Not now" (DR7), 3 tasks done end to end.
-- [ ] Decide **D1 (billing)** before the study. The free tier can't support 7 couples (about 230 calls a day).
+- [ ] Tick what the pilot confirmed in spec §14: 11 or fewer real calls, the join screen note and a gentle "Not now" (DR7), 3 tasks done end to end.
+- [ ] Check the OpenRouter credits are enough for the study (about 230 calls a day at most for 7 couples), and top up if needed.
 - [ ] Decide **D2** (how many couples) and seed the study couples from C01: `npm run seed:couples -- --count 7`.
 - [ ] Re-check the help numbers and the AI Studio limits again on day 1 of the study.
 - [ ] Keep pilot data (C81–C83) out of the study analysis: filter the export by couple code.

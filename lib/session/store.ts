@@ -83,6 +83,7 @@ export interface SessionDoc {
   pause?: PauseInfo; // set while state = paused
   planSkipped?: boolean;
   wrapUpAt?: Date;
+  left?: { by: ObjectId; at: Date; keep: boolean }; // Leave ended the session (T3); keep = the leaver wants to keep it
   sharedAt?: Date; // the shared view exists (both confirmed, shared_view done)
   optionsAt?: Date; // the options exist (M7)
   suggestionAt?: Date; // the suggestion exists (M7)
@@ -117,7 +118,7 @@ async function move(s: SessionDoc, to: SessionState, set: Record<string, unknown
 
 /** active → paused. Remembers where to come back to and clears "I'm ready". */
 export async function pauseSession(s: SessionDoc, by: ObjectId, kind: PauseKind) {
-  if (!checkTransition(s, "paused").ok) return null;
+  if (s.left || !checkTransition(s, "paused").ok) return null; // a partner left: nothing to wait for
   const clearReady = Object.fromEntries(s.participants.map((_, i) => [`participants.${i}.readyAt`, ""] as const));
   const paused = await move(s, "paused", { prevState: s.state, pause: { by, kind, at: new Date() } }, clearReady);
   if (paused) await logEvent("pause", ctxOf(s, by), { kind, during: s.state }); // kind: pause | cooldown | leave | offline | assistant
@@ -138,7 +139,7 @@ const ctxOf = (s: SessionDoc, userId?: ObjectId) => ({
 
 /** → closed (from wrap_up, or paused). Keeps the shared view and plan only if both chose
  *  to save (or both chose to remember); everything else is deleted now (§8.3, DR6). */
-async function closeSession(s: SessionDoc): Promise<SessionDoc | null> {
+async function closeSession(s: SessionDoc, extra: Record<string, unknown> = {}): Promise<SessionDoc | null> {
   const ps = s.participants;
   const wrapUp = s.state === "wrap_up" || s.prevState === "wrap_up";
   const keeps = (p: Participant) => (p.saveChoice === "save" || p.saveChoice === "remember") && !p.deletedAt && !p.deleteBoth;
@@ -149,7 +150,7 @@ async function closeSession(s: SessionDoc): Promise<SessionDoc | null> {
   const closed = await move(
     s,
     "closed",
-    { closedAt: at, ...(keep && { saved: { at, remember } }), ...(deleted && { deletedAt: at }) },
+    { closedAt: at, ...(keep && { saved: { at, remember } }), ...(deleted && { deletedAt: at }), ...extra },
     { open: "", noteToPartner: "", pause: "", prevState: "" },
   );
   if (!closed) return null;
@@ -391,23 +392,44 @@ export async function pause(s: SessionDoc, userId: ObjectId): Promise<ActionResu
   return paused ? { status: "ok", session: paused } : { status: "not_allowed", reason: "changed" };
 }
 
-/** Leave (T3): the session moves to paused with a gentle note, not a hard end. */
-export async function leave(s: SessionDoc, userId: ObjectId): Promise<ActionResult> {
-  if (isActive(s.state)) {
-    const paused = await pauseSession(s, userId, "leave");
-    return paused ? { status: "ok", session: paused } : { status: "not_allowed", reason: "changed" };
+/** Something shared exists that "Save summary and plan" could keep (the shared view, or
+ *  in plan-together mode where the ideas meet). Before that there is nothing to keep. */
+export const canKeepOnLeave = (s: SessionDoc) => !!s.sharedAt;
+
+/** Leave (T3): ends the session for both, from any active or paused state.
+ *  - keep = false (the default), or nothing shared yet: closed now; all content is purged.
+ *  - keep = true: → wrap_up with the leaver finished and choosing "save". The partner sees
+ *    who left and decides too; it's kept only if both choose to keep it (§8.3), and wrap-up
+ *    still closes by itself after 10 minutes. */
+export async function leave(s: SessionDoc, userId: ObjectId, keep = false): Promise<ActionResult> {
+  const i = idx(s, userId);
+  if (i < 0 || !(isActive(s.state) || s.state === "paused")) return { status: "not_allowed", reason: "not_active" };
+  if (s.state === "wrap_up" && s.participants[i].doneAt) return { status: "not_allowed", reason: "already_finished" };
+  const now = new Date();
+  const left = { by: userId, at: now, keep: keep && canKeepOnLeave(s) };
+  if (s.state !== "wrap_up" && !checkTransition({ ...s, left }, left.keep ? "wrap_up" : "closed").ok) {
+    return { status: "not_allowed", reason: "not_active" };
   }
-  if (s.state === "paused") {
-    const i = idx(s, userId);
-    const updated = await (await sessions()).findOneAndUpdate(
-      { _id: s._id, state: "paused" },
-      { $set: { pause: { by: userId, kind: "leave", at: s.pause?.at ?? new Date() } }, $unset: { [`participants.${i}.readyAt`]: "" }, $inc: { version: 1 } },
-      { returnDocument: "after" },
-    );
-    if (updated) await logEvent("leave", ctxOf(s, userId), { while: "paused" });
-    return updated ? { status: "ok", session: updated } : { status: "not_allowed", reason: "changed" };
+  const during = s.state === "paused" ? s.prevState : s.state;
+  const clearPause: Record<string, ""> = { pause: "", prevState: "", ...Object.fromEntries(s.participants.map((_, k) => [`participants.${k}.readyAt`, ""] as const)) };
+  let out: SessionDoc | null;
+  if (left.keep) {
+    const mine = { [`participants.${i}.saveChoice`]: "save", [`participants.${i}.doneAt`]: now, left };
+    out = s.state === "wrap_up"
+      ? await (await sessions()).findOneAndUpdate(
+          { _id: s._id, state: "wrap_up" },
+          { $set: mine, $unset: { [`participants.${i}.deleteBoth`]: "" }, $inc: { version: 1 } },
+          { returnDocument: "after" },
+        )
+      : await move(s, "wrap_up", mine, s.state === "paused" ? clearPause : {});
+  } else {
+    // My "Don't save" means nothing is kept (it needs both), whatever was chosen before.
+    const mine = s.participants.map((p, k) => (k === i ? { ...p, saveChoice: "none" as const } : p));
+    out = await closeSession({ ...s, participants: mine }, { left, [`participants.${i}.saveChoice`]: "none" });
   }
-  return { status: "not_allowed", reason: "not_active" };
+  if (!out) return { status: "not_allowed", reason: "changed" };
+  await logEvent("leave", ctxOf(s, userId), { during, keep: left.keep });
+  return { status: "ok", session: await refresh(out) }; // a partner who already finished → closes now
 }
 
 /** "I'm ready" while paused. Resumes when both are ready and present. */

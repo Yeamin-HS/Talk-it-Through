@@ -43,7 +43,7 @@ beforeEach(async () => {
   assert.equal((await actJson(B, { type: "check_in", rating: 2 })).state, "telling");
 });
 
-test("the whole core loop, with every gate (mock mode: zero Gemini calls)", async () => {
+test("the whole core loop, with every gate (mock mode: zero AI calls)", async () => {
   const usageBefore = await db.collection("llmUsage").find().toArray();
 
   // DR1: one side in → no AI output, and the partner sees only "submitted".
@@ -168,7 +168,7 @@ test("put_into_words rewrites only my own draft and stores nothing", async () =>
 });
 
 test("§9.3: a 429 shows both partners the break, keeps the input, and recovers", async () => {
-  // Every mock call fails like Gemini's 429: 2 models × (1 try + 3 retries).
+  // Every mock call fails with a 429: 2 models × (1 try + 3 retries).
   await db.collection("devFlags").replaceOne(
     { _id: "llm_fail" as never },
     { remaining: 8, status: 429, retryDelay: "0.01s" },

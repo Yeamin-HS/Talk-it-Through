@@ -47,7 +47,9 @@ test("every allowed transition passes when its gate is met", () => {
     const p = [done(), done()];
     if (from === "shared_review" && to === "reviewing_own") delete p[1].ownConfirmedAt; // "Something's missing"
     const plan = from === "telling" && to === "shared_review" ? { topicType: "plan" as const } : {};
-    const s = session(from, p, from === "paused" ? { prevState: to } : plan);
+    // → closed / → wrap_up from the working steps: reached by Leave (T3).
+    const left = isActive(from) && from !== "wrap_up" && (to === "closed" || to === "wrap_up") ? { left: { at: at() } } : {};
+    const s = session(from, p, from === "paused" ? { prevState: to } : { ...plan, ...left });
     assert.deepEqual(checkTransition(s, to, NOW), { ok: true }, `${from} → ${to}`);
   }
 });
@@ -130,6 +132,26 @@ test("either partner can pause or leave from every active state (T3)", () => {
   }
   for (const s of ["waiting", "closed", "cancelled", "paused", "safety_stop"] as const) {
     assert.equal(canTransition(s, "paused"), false, s);
+  }
+});
+
+test("Leave (T3) ends the session from every active or paused state: → closed, or → wrap_up", () => {
+  const left = { left: { at: at() } };
+  for (const s of [...ACTIVE_STATES.filter((x) => x !== "wrap_up"), "paused"] as const) {
+    for (const to of ["closed", "wrap_up"] as const) {
+      assert.ok(checkTransition(session(s, [{}, {}], { ...left, prevState: "telling" }), to, NOW).ok, `${s} → ${to} by leaving`);
+    }
+  }
+  // Without a Leave, the early steps can't jump to the end.
+  for (const s of ["check_in", "telling", "clarifying", "reviewing_own"] as const) {
+    for (const to of ["closed", "wrap_up"] as const) {
+      assert.deepEqual(checkTransition(session(s, [done(), done()]), to, NOW), { ok: false, reason: "only_by_leaving" }, `${s} → ${to}`);
+    }
+  }
+  // A session left into wrap-up still waits for the partner (or the 10-minute timeout).
+  assert.equal(checkTransition(session("wrap_up", [{ doneAt: at() }, {}], { ...left, wrapUpAt: at() }), "closed", NOW).ok, false);
+  for (const s of ["waiting", "closed", "cancelled", "safety_stop"] as const) {
+    assert.equal(checkTransition(session(s, [{}, {}], left), "wrap_up", NOW).ok, false, s);
   }
 });
 

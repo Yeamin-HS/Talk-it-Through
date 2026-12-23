@@ -7,7 +7,7 @@ import { isOnline, isPresent } from "@/lib/presence";
 import {
   AWAY_NOTICE_MS, isActive, stepOf, type CancelReason, type PauseKind, type SaveChoice, type SessionState, type TopicType,
 } from "./machine";
-import { rememberedSession, type SessionDoc } from "./store";
+import { canKeepOnLeave, rememberedSession, type SessionDoc } from "./store";
 import { aiStatus, type AiStatus } from "./ai";
 import { myQuestions, mySummary, readIdeaOverlap, readOptions, readPlan, readSharedView, type Question } from "./content";
 import { bothRememberPast } from "@/lib/settings";
@@ -61,6 +61,11 @@ export interface SessionView {
   saved: { remember: boolean; forgotBy: "me" | "partner" | null } | null;
   /** The saved content was deleted for both of you. */
   deletedForBoth: boolean;
+  /** A partner tapped Leave and ended the session (T3); keep = they'd like to keep the
+   *  summary and plan (a save choice, so the partner is told, §8.4). */
+  left: { byMe: boolean; keep: boolean } | null;
+  /** Leave can offer "Keep the summary and plan": something shared exists to keep. */
+  canKeep: boolean;
   /** Plan-together mode (screen 22): where both idea lists meet, in the AI's words and my language. */
   ideas: {
     title: string;
@@ -199,6 +204,8 @@ export async function buildView(s: SessionDoc, viewerId: ObjectId, { content = t
       ? { remember: s.saved.remember, forgotBy: s.saved.forgotBy ? (s.saved.forgotBy.equals(viewerId) ? "me" : "partner") : null }
       : null,
     deletedForBoth: !!s.deletedAt,
+    left: s.left ? { byMe: s.left.by.equals(viewerId), keep: s.left.keep } : null,
+    canKeep: canKeepOnLeave(s),
     memory: mem?.closedAt ? { id: mem._id.toHexString(), closedAt: mem.closedAt.toISOString() } : null,
     ideas: ov && {
       title: ov.title,

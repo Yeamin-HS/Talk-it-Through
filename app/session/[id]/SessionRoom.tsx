@@ -103,9 +103,9 @@ export default function SessionRoom({
     [view.id],
   );
 
-  async function leave() {
+  async function leave(keep: boolean) {
     setSheet(null);
-    if (await act({ type: "leave" })) router.push("/home");
+    if (await act({ type: "leave", keep })) router.push("/home");
   }
 
   const slow = misses >= 3 && (
@@ -118,7 +118,13 @@ export default function SessionRoom({
         onClose={() => setSheet(null)}
         onPause={isActive(view.state) ? () => { setSheet(null); act({ type: "pause" }); } : undefined}
       />
-      <LeaveSheet open={sheet === "leave"} onClose={() => setSheet(null)} onLeave={leave} partnerLabel={view.partner.label} />
+      <LeaveSheet
+        open={sheet === "leave"}
+        onClose={() => setSheet(null)}
+        onLeave={leave}
+        partnerLabel={view.partner.label}
+        canKeep={view.canKeep}
+      />
     </>
   );
 
@@ -127,7 +133,7 @@ export default function SessionRoom({
     return (
       <>
         {slow && <div className="theme-dark px-4 pt-3">{slow}</div>}
-        <PauseScreen view={view} act={act} onLeave={leave} />
+        <PauseScreen view={view} act={act} onLeave={() => setSheet("leave")} />
         {sheets}
       </>
     );
@@ -160,7 +166,7 @@ export default function SessionRoom({
           partner={{ label: p.label, online: here, status: here ? "online" : "offline" }}
           onHelp={() => setSheet("help")}
           onLeave={() => setSheet("leave")}
-          onPause={() => act({ type: "pause" })}
+          onPause={view.left ? undefined : () => act({ type: "pause" })} // a partner left: nothing to wait for
           rightRail={<RightRail view={view} />}
         >
           {slow}
@@ -230,6 +236,8 @@ function Body({ view, onChange, act }: { view: SessionView; onChange: (v: Sessio
     }
     if (view.deletedForBoth) return <Ended title="Deleted for both of you" body="Nothing from this session is kept." />;
     if (view.me.deletedForMe) return <Ended title="Removed from your list" body="You won't see this session again." />;
+    if (view.left && !view.left.byMe)
+      return <Ended title={`${view.partner.label} left the session`} body="Nothing from it was kept. Either of you can start a new session from home any time." />;
     return <Ended title="This session has ended" body="Nothing from it was kept. You can start a new session from home any time." />;
   }
   return <Ended title="This session has ended" body="You can start a new session from home any time." />;
