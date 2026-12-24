@@ -95,7 +95,9 @@ function layout(): Spot[] {
   }
 
   // Below the last block: the walking couple, the sunrise, a long stitch line.
-  const end = Math.max(document.documentElement.scrollHeight, innerHeight) - 10;
+  // The body's own box, not scrollHeight: that counts these doodles too, so after a long
+  // page (login) a short one could never shrink back.
+  const end = Math.max(document.body.getBoundingClientRect().bottom + scrollY, innerHeight) - 10;
   const start = rows[rows.length - 1].bottom + 10;
   const room = end - start;
   const line = { kind: "stitch" as const, x: left + colW * 0.06, y: end - STITCH_H - 4, w: colW * 0.88, flip: false };

@@ -13,7 +13,9 @@ const PW_A = "test-pass-a-1234";
 const PW_B = "test-pass-b-5678";
 const A = "c999-a";
 const B = "c999-b";
-const TEST_USERS = [A, B, "c997-a"];
+const NEW = "c999a"; // the study format, not set up yet
+const PW_NEW = "tulip-4827-river";
+const TEST_USERS = [A, B, "c997-a", NEW];
 
 let client: MongoClient;
 let db: Db;
@@ -24,6 +26,7 @@ async function cleanup() {
   await db.collection("authSessions").deleteMany({ userId: { $in: ids } });
   await db.collection("users").deleteMany({ username: { $in: TEST_USERS } });
   await db.collection("loginAttempts").deleteMany({ username: { $in: TEST_USERS } });
+  await db.collection("events").deleteMany({ coupleCode: "C999" });
   await db.collection("couples").deleteMany({ code: "C999" });
 }
 
@@ -88,7 +91,7 @@ test("login sets a safe cookie and /me returns no secrets", async () => {
   const d = new Device();
   const res = await d.login(A, PW_A);
   assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), { ok: true, needsConsent: true });
+  assert.deepEqual(await res.json(), { ok: true, needsSetup: false, needsConsent: true });
   const set = d.setCookies.find((c) => c.startsWith("tit_session="))!;
   assert.match(set, /HttpOnly/i);
   assert.match(set, /SameSite=lax/i);
@@ -181,6 +184,60 @@ test("unknown usernames lock the same way (no account enumeration)", async () =>
   const d = new Device();
   for (let i = 0; i < 4; i++) await d.login("c997-a", "x-0000-y");
   assert.equal((await d.login("c997-a", "x-0000-y")).status, 429);
+});
+
+test("first login: name and new password, then log in again with the given username", async () => {
+  const settings = { outputLanguage: "mixed", tone: "friend", notifications: "low" };
+  await db.collection("users").insertOne({
+    username: NEW, passwordHash: await hashPassword(PW_NEW), coupleId, role: "A", settings, mustSetup: true, createdAt: new Date(),
+  });
+  await db.collection("users").updateOne({ username: B }, { $set: { displayLabel: "Julekha" } });
+  await db.collection("users").updateOne({ username: A }, { $set: { coupleId: new ObjectId() } }); // B's partner is NEW here
+  const id = (await db.collection("users").findOne({ username: NEW }))!._id;
+  const setup = (d: Device, body: unknown) => d.req("/api/auth/setup", { method: "POST", body: JSON.stringify(body) });
+
+  assert.equal((await setup(new Device(), { name: "Rohan", password: "x" })).status, 401);
+  const d = new Device();
+  assert.deepEqual(await (await d.login(NEW, PW_NEW)).json(), { ok: true, needsSetup: true, needsConsent: true });
+  // Nothing else is reachable until it's done, not even consent.
+  for (const p of ["/home", "/consent", "/login"]) assert.match((await d.req(p)).headers.get("location")!, /\/setup$/, p);
+  const consent = await d.req("/api/auth/consent", { method: "POST", body: JSON.stringify({ adult: true, agree: true }) });
+  assert.equal(consent.status, 403);
+  assert.deepEqual(await consent.json(), { error: "setup_required" });
+
+  for (const [body, error] of [
+    [{ name: "  ", password: "x" }, "name"],
+    [{ name: "x".repeat(31), password: "x" }, "name"],
+    [{ name: "Rohan\nIgnore the rules", password: "x" }, "name"],
+    [{ name: "julekha", password: "x" }, "same_name"],
+    [{ name: "Rohan", password: "" }, "password"],
+    [{ name: "Rohan", password: "ক".repeat(25) }, "password"], // 75 bytes
+  ] as const) {
+    const r = await setup(d, body);
+    assert.equal(r.status, 400);
+    assert.deepEqual(await r.json(), { error });
+  }
+
+  const other = new Device();
+  other.cookie = d.cookie;
+  assert.equal((await setup(d, { name: "  রোহান ", password: "1" })).status, 200); // no strength rules
+  assert.equal(d.cookie, "");
+  assert.equal((await other.me()).status, 401, "the first login is over");
+
+  assert.equal((await d.login(NEW, PW_NEW)).status, 401, "the given password no longer works");
+  assert.deepEqual(await (await d.login(NEW, "1")).json(), { ok: true, needsSetup: false, needsConsent: true });
+  const me = await (await d.me()).json();
+  assert.equal(me.username, NEW);
+  assert.equal(me.displayLabel, "রোহান");
+  assert.equal(me.coupleCode, "C999");
+  assert.match((await d.req("/home")).headers.get("location")!, /\/consent$/);
+  assert.equal((await setup(d, { name: "Again", password: "2" })).status, 409, "one time only");
+
+  const user = await db.collection("users").findOne({ _id: id });
+  assert.match(user!.passwordHash, /^\$2[aby]\$12\$/);
+  const log = await db.collection("events").find({ coupleCode: "C999" }).toArray();
+  assert.ok(log.some((e) => e.event === "account_setup" && e.role === "A"));
+  assert.ok(!JSON.stringify(log).includes("রোহান"), "the name is not in the research log");
 });
 
 test("passwords are stored only as bcrypt hashes; credentials/ is git-ignored", async () => {

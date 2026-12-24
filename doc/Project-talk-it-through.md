@@ -158,6 +158,7 @@ ADMIN_EXPORT_TOKEN=     # protects the researcher export route
 ```
 app/
   login/                      # username + password only
+  setup/                      # first login: name + new password (§6.1.9)
   home/                       # start session / join waiting session / plan together / settings
   session/[id]/               # live room; renders by state (§7)
   settings/                   # output language, tone, About-me, notifications
@@ -193,32 +194,38 @@ design/screens/               # M01–M23.png (mobile), W01–W23.png (web), fou
 
 ### 6.1 Rules
 1. **No sign-up page.** Accounts exist only if the research team created them with the seed script.
-2. Each couple `Cnn` has exactly **two accounts**: `cnn-a` and `cnn-b`, linked by `coupleId`.
+2. Each couple `Cnn` has exactly **two accounts**, linked by `coupleId`: `c1a` and `c1b` for couple `C01` (since 2026-12-25). Accounts made earlier keep the old form, e.g. `c81-a`.
 3. A user can see and join **only sessions of their own couple**. Every API route calls `requireUser()` and checks `session.coupleId === user.coupleId`. A mismatch returns **404** (not 403), so session IDs aren't confirmed to exist.
 4. Each partner logs in **on their own device**. **One active device per account:** a new login revokes that account's older `authSessions`. The old device sees "You were signed in on another device."
 5. If a browser already holds partner A's cookie and someone logs in as B there, A's cookie is replaced. (Each phone holds one account.)
 6. **Login protection:** after 5 failed attempts on one username, lock it for 10 minutes (the `loginAttempts` collection). Show a neutral "Username or password is incorrect" message.
 7. Cookie settings: `httpOnly`, `secure`, `sameSite=lax`, 14-day expiry (covers the study week). Logout deletes the `authSessions` document.
-8. **First login:** show the consent screen (§8.10) and the privacy promise once per account. Record `consentedAt`. Optionally let the user change their password (*should-have*).
+8. **First login:** show the consent screen (§8.10) and the privacy promise once per account. Record `consentedAt`.
+9. **First-login setup (2026-12-25, team decision), before consent.** New accounts carry `mustSetup`. After logging in with the given username and password, the person must choose a **name** (saved as `displayLabel`, shown in sessions instead of the username) and a **new password** at `/setup`. They are then signed out and log in again with the **same given username** and the new password. Until that is done the server refuses every other page and API route.
+   - The username and couple code never change, so logs and exports stay traceable. The name is never in `events`, `surveys` or the export.
+   - Only the bcrypt hash of the new password is stored. The given password stops working.
+   - **No password strength rules**; the only limit is 72 bytes (bcrypt).
+   - Names: letters, digits, spaces and `. ' -`, up to 30 characters, and not the same as the partner's. The name is sent to the AI, and the page says so.
 
 ### 6.2 Login screen
-- Fields: **Username** (e.g. `c01-a`) and **Password**. Show/hide toggle. Large tap targets.
+- Fields: **Username** (e.g. `c1a`) and **Password**. Show/hide toggle. Large tap targets.
 - Short text in English and Bangla: "Use the login your research team gave you. Please use your own phone."
 - After login, go to **Home**. If the partner is already waiting in a session, show a banner: **"Your partner is waiting for you. Join session →"**
 
 ### 6.3 Seed script: `npm run seed:couples -- --count 7 [--start 1]`
-- Creates couples `C01…C07` with users `c01-a`, `c01-b`, and so on.
+- Creates couples `C01…C07` with users `c1a`, `c1b`, and so on, each with `mustSetup` (§6.1.9).
 - Generates **readable random passwords** (e.g. `tulip-4827-river`) and stores **bcrypt hashes only**.
 - Writes **`credentials/couples-<date>.csv`** (`couple, username, password`) for the researcher to send to each partner's **study-issued email** separately. **`credentials/` is in `.gitignore`. Never commit it.**
-- Idempotent: it skips existing usernames. A `--reset c03-b` option regenerates one password.
+- Idempotent: it skips a partner who already has an account. A `--reset c3b` option regenerates one password (the chosen name is kept).
 
 ### 6.4 Data model: auth collections
 ```ts
 couples:      { _id, code: "C01", createdAt, studyStartAt?, studyEndAt? }
-users:        { _id, username: "c01-a", passwordHash, coupleId, role: "A"|"B",
-                displayLabel?: string,       // optional nickname the user picks, e.g. "Rafi"
+users:        { _id, username: "c1a", passwordHash, coupleId, role: "A"|"B",
+                displayLabel?: string,       // name chosen at first login, e.g. "Rafi"
                 settings: { outputLanguage: "mixed"|"english"|"bangla", tone: "friend"|"advisor",
                             notifications: "low"|"off" },
+                mustSetup?: boolean,         // until the first-login setup is done (§6.1.9)
                 consentedAt?, createdAt }
 authSessions: { _id, tokenHash, userId, createdAt, expiresAt, userAgent }   // TTL index on expiresAt
 loginAttempts:{ _id, username, failedCount, lockedUntil? }
@@ -483,7 +490,7 @@ All five ratings are required to submit; there is **no Skip button** (removed 20
 **End of week (outside the app):** SUS plus a short interview on reasons to continue or stop.
 
 **Event names (M11):**
-- **Account:** `login`, `login_failed {reason}`, `consent_given`, `logout`
+- **Account:** `login`, `login_failed {reason}`, `account_setup`, `consent_given`, `logout`
 - **Waiting room:** `session_started {topic, note}`, `joined {msToJoin}`, `session_cancelled {reason, msWaited}`, and `transition {from, to}` for every state change
 - **Steps:** `check_in {cooldown}` (never the rating), `side_submitted {inputMode, kind}`, `put_into_words`, `clarify_answer {index, skipped}`, `more_questions {yes}`, `summary_accept` / `summary_edit` / `summary_explain {reasons}` / `summary_reopen`, `something_missing`, `fair`, `want_options {taps}`, `want_suggestion {taps}`
 - **Plan:** `choice {kind}`, `plan_edit {tidied, merged}`, `plan_clash`, `plan_agree`
@@ -560,8 +567,8 @@ All five ratings are required to submit; there is **no Skip button** (removed 20
 |---|---|---|
 | D1 | ~~Enable Gemini billing before the pilot?~~ **Resolved 2026-12-24:** paid OpenRouter instead; requests use `data_collection: "deny"`. Verify OpenRouter's and the routed providers' data terms before citing "no-retention" in the paper. | Set a credit limit on the key. |
 | D2 | Study size: the paper says 10–12 couples; the current plan is about 7. AI quota is no longer the limit (§9.1). | The seed script takes `--count`. |
-| D3 | Account labels: the team suggested "male/female" accounts. The spec uses neutral **A/B** so gender isn't encoded in logs or the UI, and each user may set an optional nickname. Keep A/B? | A/B plus an optional nickname. |
-| D4 | Should users be able to change the given password? | Off; *should-have*. |
+| D3 | Account labels: the team suggested "male/female" accounts. The spec uses neutral **A/B** so gender isn't encoded in logs or the UI, and each user may set an optional nickname. Keep A/B? | **Decided 2026-12-25:** A/B accounts; each person chooses a name at first login (§6.1.9). |
+| D4 | Should users be able to change the given password? | **Decided 2026-12-25:** yes, once, at first login (§6.1.9). Later changes go through `--reset`. |
 | D5 | Verify the help directory numbers. | Not yet verified. |
 | D6 | If the pilot shows polling lag, move live sync to SSE or Socket.IO on a separate server? | Polling. |
 
@@ -574,6 +581,7 @@ All five ratings are required to submit; there is **no Skip button** (removed 20
 - [x] A second login of `c01-a` on another device logs out the first device.
 - [x] 5 wrong passwords lock the username for 10 minutes.
 - [x] Passwords are stored only as bcrypt hashes. The credentials CSV is git-ignored.
+- [x] First login: only `/setup` is reachable until a name and new password are set; then the given password fails, and the given username works with the new one. *(`tests/auth.test.ts`)*
 - [x] `c02-a` gets a 404 on any C01 session URL or API. *(Verified in M3: `tests/waiting.test.ts`.)*
 
 **Waiting room (M3)**

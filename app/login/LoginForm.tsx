@@ -19,11 +19,17 @@ const MESSAGES = {
 
 type ErrorKey = keyof typeof MESSAGES;
 
-const REPLACED = ["You were signed in on another device.", "আপনি অন্য একটি ডিভাইসে সাইন ইন করেছেন।"] as const;
+const NOTICES = {
+  replaced: ["You were signed in on another device.", "আপনি অন্য একটি ডিভাইসে সাইন ইন করেছেন।"],
+  ready: [
+    "Saved. Now log in with the same username and your new password.",
+    "সংরক্ষণ হয়েছে। এখন একই ইউজারনেম ও আপনার নতুন পাসওয়ার্ড দিয়ে লগইন করুন।",
+  ],
+} as const;
 
 // Renders as direct children of the page column (display: contents) so the
 // Figma spacing between fields, button and note is kept.
-export default function LoginForm({ replaced, t, lang }: { replaced: boolean; t: LoginCopy["login"]; lang: Lang }) {
+export default function LoginForm({ notice, t, lang }: { notice: keyof typeof NOTICES | null; t: LoginCopy["login"]; lang: Lang }) {
   // Errors and notices show both languages; the page's language comes first.
   const [first, second] = lang === "bn" ? ([1, 0] as const) : ([0, 1] as const);
   const router = useRouter();
@@ -45,7 +51,7 @@ export default function LoginForm({ replaced, t, lang }: { replaced: boolean; t:
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        router.replace(data.needsConsent ? "/consent" : "/home");
+        router.replace(data.needsSetup ? "/setup" : data.needsConsent ? "/consent" : "/home");
         return;
       }
       setError(data.error === "locked" || data.error === "invalid" ? data.error : "server");
@@ -57,10 +63,10 @@ export default function LoginForm({ replaced, t, lang }: { replaced: boolean; t:
 
   return (
     <form onSubmit={onSubmit} className="contents" noValidate>
-      {replaced && !error && (
+      {notice && !error && (
         <Note tone="Info" role="status">
-          <span lang={lang} className="block">{REPLACED[first]}</span>
-          <span lang={lang === "bn" ? "en" : "bn"} className="block">{REPLACED[second]}</span>
+          <span lang={lang} className="block">{NOTICES[notice][first]}</span>
+          <span lang={lang === "bn" ? "en" : "bn"} className="block">{NOTICES[notice][second]}</span>
         </Note>
       )}
 
@@ -72,7 +78,7 @@ export default function LoginForm({ replaced, t, lang }: { replaced: boolean; t:
         autoCorrect="off"
         autoComplete="username"
         spellCheck={false}
-        placeholder="c01-a"
+        placeholder="c1a"
         required
       />
 

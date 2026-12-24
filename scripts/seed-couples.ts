@@ -1,7 +1,8 @@
 // Creates study couples and their two accounts (spec §6.3).
 //   npm run seed:couples -- --count 7 [--start 1]
-//   npm run seed:couples -- --reset c03-b
-// Idempotent: existing usernames are skipped. Only bcrypt hashes go to the DB.
+//   npm run seed:couples -- --reset c3b
+// Couple C01 gets c1a and c1b. Each picks a name and a new password at first login
+// (§6.1.9). Idempotent: a partner who already has an account is skipped. Only bcrypt hashes go to the DB.
 // New passwords are written to credentials/couples-<date>.csv (git-ignored),
 // never printed to the terminal.
 import { appendFile, mkdir, stat } from "node:fs/promises";
@@ -11,12 +12,12 @@ import { generatePassword, hashPassword } from "../lib/password.ts";
 
 // Keep in step with DEFAULT_SETTINGS in lib/auth.ts.
 const DEFAULT_SETTINGS = { outputLanguage: "mixed", tone: "friend", notifications: "low" };
-const USERNAME_RE = /^c\d{2,3}-[ab]$/;
+const USERNAME_RE = /^c\d{1,3}-?[ab]$/; // as in lib/auth.ts
 
 type Row = { couple: string; username: string; password: string };
 
 function usage(msg: string): never {
-  console.error(`${msg}\nUsage: npm run seed:couples -- --count 7 [--start 1] | --reset c03-b`);
+  console.error(`${msg}\nUsage: npm run seed:couples -- --count 7 [--start 1] | --reset c3b`);
   process.exit(1);
 }
 
@@ -58,7 +59,8 @@ async function main() {
       // Sign out every device and clear any lockout.
       await db.collection("authSessions").deleteMany({ userId: user._id });
       await db.collection("loginAttempts").deleteOne({ username });
-      rows.push({ couple: username.slice(0, -2).toUpperCase(), username, password });
+      const couple = await couples.findOne({ _id: user.coupleId });
+      rows.push({ couple: couple?.code ?? "", username, password });
       console.log(`Reset password for ${username}.`);
     } else {
       const count = Number(values.count);
@@ -74,9 +76,11 @@ async function main() {
           { upsert: true, returnDocument: "after" },
         );
         for (const role of ["A", "B"] as const) {
-          const username = `${code.toLowerCase()}-${role.toLowerCase()}`;
-          if (await users.findOne({ username }, { projection: { _id: 1 } })) {
-            console.log(`${username}: exists, skipped`);
+          const username = `c${n}${role.toLowerCase()}`;
+          // By couple and role, so older "c81-a" accounts never get a double.
+          const existing = await users.findOne({ coupleId: couple!._id, role }, { projection: { username: 1 } });
+          if (existing) {
+            console.log(`${existing.username}: exists, skipped`);
             continue;
           }
           const password = generatePassword();
@@ -86,6 +90,7 @@ async function main() {
             coupleId: couple!._id,
             role,
             settings: DEFAULT_SETTINGS,
+            mustSetup: true,
             createdAt: new Date(),
           });
           rows.push({ couple: code, username, password });

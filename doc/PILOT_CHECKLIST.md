@@ -5,7 +5,7 @@
 > Spec: [Project-talk-it-through.md](Project-talk-it-through.md). Current state: [CurrentState.md](CurrentState.md).
 
 **Pilot couples:** C81, C82, C83 (created 2026-12-19). Their passwords are in `credentials/couples-2026-12-19.csv`.
-The study will use `C01` onwards, so pilot data stays separate. `C90` is the team's own demo couple.
+The study uses `C01` onwards, so pilot data stays separate: **C01–C08** (`c1a` … `c8b`) were created 2026-12-25, with passwords in `credentials/couples-2026-12-24.csv`. `C90` is the team's own demo couple.
 
 ---
 
@@ -58,6 +58,7 @@ Two team members, using **C90**, each on their own phone:
 ## 2. Accounts
 
 - [ ] Each partner gets **only their own** username and password, sent separately to their own study email (spec §8.11). Never send both in one message, and never paste the CSV into chat.
+- [ ] Study accounts (`c1a` …): tell each partner that the first login asks for a name and a new password, and that they then log in again with the **same username** and their new password. Deploy the version with this page before handing them out.
 - [ ] Each partner signs the consent form (paper or online) before the first session. The app also asks for consent on first login.
 - [ ] Forgotten password or a locked account (5 wrong tries locks it for 10 minutes): run
   `npm run seed:couples -- --reset c81-a` (with the right username). The new password is added to today's CSV in `credentials/`, and the old one stops working on every device.

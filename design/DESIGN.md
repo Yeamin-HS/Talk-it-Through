@@ -85,6 +85,7 @@
 | ID | Screen | Key content (exact copy where it matters) | Buttons → next |
 |---|---|---|---|
 | 01 | Login `/login` | Logo; Display "Welcome"; "Log in with the username and password your research team gave you. Please use your own phone." + Bangla line "রিসার্চ টিমের দেওয়া লগইন ব্যবহার করুন। নিজের ফোন ব্যবহার করুন।"; Username, Password; Private note "There's no sign-up…" | Log in → 02 (first time) or 03 |
+| – | First-login setup `/setup` (no Figma frame; laid out like 02) | Overline "FIRST LOGIN · ONE TIME"; Display "Make this account yours"; Your name, New password, New password again; Info note "Your username stays c1a…" | Save and log in again → 01 with a "Saved" note |
 | 02 | Consent (first login) | Overline "BEFORE YOU START · ONE TIME"; Display "Our promise to you both"; a 5-row list: understand each other / stays private / nothing saved by default / third-party AI (OpenRouter) notice / help if unsafe; 18+ consent checkbox | I agree, continue → 03; Ghost "Read the full consent form" |
 | 03 | Home `/home` | "Hi, Rafi"; partner card (avatar, "Online now", chip "Couple C01"); main card "Talk something through" → Start a session; two small cards "Plan together", "Quick check-in"; "Saved by both of you" list; Info note about low notifications | Start a session → 04; Plan together → 22; settings icon → 21 |
 | 04 | Start + note | Title "What would you like to talk about?"; 4 option cards (disagree / decision / plan / check in); "A short note to Nusrat" text area; Quiet "Help me word this gently"; hint text | Invite Nusrat → 05 |

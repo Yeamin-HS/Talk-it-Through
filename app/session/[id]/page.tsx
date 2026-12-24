@@ -14,7 +14,7 @@ export default async function SessionPage({ params }: { params: Promise<{ id: st
   const session = (await findSessionForUser(user, id)) as SessionDoc | null;
   if (!session) notFound();
   const view = await buildView(await refresh(session), user._id);
-  const name = user.displayLabel ? `${user.displayLabel} · ${user.username}` : user.username;
+  const name = user.displayLabel ?? user.username;
 
   return <SessionRoom initial={view} userChip={{ tone: user.role, label: name }} />;
 }

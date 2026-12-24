@@ -26,7 +26,7 @@ export default async function NewSessionPage({
   if (!partner) redirect("/home");
   const { topic } = await searchParams;
   const initial = (TOPICS as readonly string[]).includes(String(topic)) ? (topic as TopicType) : "disagreement";
-  const name = user.displayLabel ? `${user.displayLabel} · ${user.username}` : user.username;
+  const name = user.displayLabel ?? user.username;
 
   return (
     <>

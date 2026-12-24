@@ -20,7 +20,7 @@ export default async function LoginPage({
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
 }) {
   const auth = await getAuth();
-  if (auth.status === "ok") redirect(auth.user.consentedAt ? "/home" : "/consent");
+  if (auth.status === "ok") redirect(auth.user.mustSetup ? "/setup" : auth.user.consentedAt ? "/home" : "/consent");
   const { reason } = await searchParams;
   const lang = toLang((await cookies()).get(LANG_COOKIE)?.value);
   const t = COPY[lang];
@@ -50,7 +50,7 @@ export default async function LoginPage({
                 {t.login.other}
               </p>
             </div>
-            <LoginForm replaced={reason === "replaced"} t={t.login} lang={lang} />
+            <LoginForm notice={reason === "replaced" || reason === "ready" ? reason : null} t={t.login} lang={lang} />
           </section>
 
           <section className="flex flex-col gap-3 rounded-3xl bg-a-soft p-5 lg:col-start-1 lg:row-start-2 lg:rounded-none lg:bg-transparent lg:px-7 lg:pt-6 lg:pb-9">

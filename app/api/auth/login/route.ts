@@ -21,7 +21,7 @@ const Body = z.object({
 });
 
 // POST /api/auth/login { username, password }
-// 200 { ok, needsConsent } | 401 { error: "invalid" } | 429 { error: "locked" }
+// 200 { ok, needsSetup, needsConsent } | 401 { error: "invalid" } | 429 { error: "locked" }
 export async function POST(req: NextRequest) {
   const parsed = Body.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: "invalid" }, { status: 401 });
@@ -43,7 +43,11 @@ export async function POST(req: NextRequest) {
     }
     await logEvent("login", { coupleId: result.user.coupleId, role: result.user.role }, { firstTime: !result.user.consentedAt });
 
-    const res = NextResponse.json({ ok: true, needsConsent: !result.user.consentedAt });
+    const res = NextResponse.json({
+      ok: true,
+      needsSetup: !!result.user.mustSetup,
+      needsConsent: !result.user.consentedAt,
+    });
     res.cookies.set(SESSION_COOKIE, result.token, sessionCookieOptions());
     return res;
   } catch (err) {

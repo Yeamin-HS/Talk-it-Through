@@ -33,13 +33,14 @@ export interface CoupleDoc {
 
 export interface UserDoc {
   _id: ObjectId;
-  username: string; // "c01-a"
+  username: string; // "c1a" (study), "c81-a" (pilot)
   passwordHash: string;
   coupleId: ObjectId;
   role: Role;
   displayLabel?: string;
   settings: UserSettings;
   consentedAt?: Date;
+  mustSetup?: boolean; // first login: must pick a name and password (§6.1.9)
   createdAt: Date;
 }
 
@@ -72,7 +73,7 @@ export const SESSION_COOKIE = "tit_session";
 const SESSION_DAYS = 14; // covers the study week (spec §6.1.7)
 const MAX_FAILED = 5;
 const LOCK_MINUTES = 10;
-export const USERNAME_RE = /^c\d{2,3}-[ab]$/; // e.g. c01-a
+export const USERNAME_RE = /^c\d{1,3}-?[ab]$/; // c1a, or c81-a for older accounts
 
 // ---------- Tokens ----------
 
@@ -169,6 +170,20 @@ export async function deleteAuthSession(token: string): Promise<void> {
   await sessions.deleteOne({ tokenHash: hashToken(token) });
 }
 
+/** First-login setup (§6.1.9): saves the name and the new password's hash on the same
+ *  account, then signs it out everywhere. False if it was already done. */
+export async function finishSetup(user: UserDoc, name: string, password: string): Promise<boolean> {
+  const passwordHash = await hashPassword(password);
+  const r = await (await getCollection<UserDoc>("users")).updateOne(
+    // The old hash too: a researcher's --reset meanwhile must win.
+    { _id: user._id, mustSetup: true, passwordHash: user.passwordHash },
+    { $set: { displayLabel: name, passwordHash }, $unset: { mustSetup: "" } },
+  );
+  if (!r.modifiedCount) return false;
+  await (await getCollection<AuthSessionDoc>("authSessions")).deleteMany({ userId: user._id });
+  return true;
+}
+
 export function sessionCookieOptions() {
   return {
     httpOnly: true,
@@ -202,9 +217,9 @@ export async function getAuth(): Promise<AuthState> {
 }
 
 /** For API routes. Returns the user, or a JSON error response to return as-is.
- *  Consent (spec §6.1.8) is required unless allowUnconsented is set. */
+ *  First-login setup (§6.1.9) and consent (§6.1.8) are required unless allowed here. */
 export async function requireUser(
-  opts: { allowUnconsented?: boolean } = {},
+  opts: { allowUnconsented?: boolean; allowSetup?: boolean } = {},
 ): Promise<UserDoc | NextResponse> {
   const auth = await getAuth();
   if (auth.status !== "ok") {
@@ -213,19 +228,23 @@ export async function requireUser(
       { status: 401, headers: { "Cache-Control": "no-store" } },
     );
   }
+  if (auth.user.mustSetup && !opts.allowSetup) {
+    return NextResponse.json({ error: "setup_required" }, { status: 403 });
+  }
   if (!auth.user.consentedAt && !opts.allowUnconsented) {
     return NextResponse.json({ error: "consent_required" }, { status: 403 });
   }
   return auth.user;
 }
 
-/** For pages. Redirects to /login or /consent when needed. */
+/** For pages. Redirects to /login, /setup or /consent when needed. */
 export async function requirePageUser(
-  opts: { allowUnconsented?: boolean } = {},
+  opts: { allowUnconsented?: boolean; allowSetup?: boolean } = {},
 ): Promise<UserDoc> {
   const auth = await getAuth();
   if (auth.status === "replaced") redirect("/login?reason=replaced");
   if (auth.status !== "ok") redirect("/login");
+  if (auth.user.mustSetup && !opts.allowSetup) redirect("/setup");
   if (!auth.user.consentedAt && !opts.allowUnconsented) redirect("/consent");
   return auth.user;
 }

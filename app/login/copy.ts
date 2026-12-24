@@ -68,7 +68,7 @@ export const COPY: Record<Lang, LoginCopy> = {
       hide: "Hide password",
       submit: "Log in",
       busy: "Logging in…",
-      firstTime: "First time here? You will see a short privacy promise before anything starts.",
+      firstTime: "First time here? You will choose your name and your own password, then see a short privacy promise.",
       noSignup: "There's no sign-up. Your research team made this account, and only you and your partner are linked to it.",
     },
     how: {
@@ -127,7 +127,7 @@ export const COPY: Record<Lang, LoginCopy> = {
       hide: "পাসওয়ার্ড লুকান",
       submit: "লগইন করুন",
       busy: "লগইন হচ্ছে…",
-      firstTime: "প্রথমবার? কিছু শুরু হওয়ার আগে গোপনীয়তা নিয়ে একটি ছোট প্রতিশ্রুতি দেখবেন।",
+      firstTime: "প্রথমবার? আগে আপনার নাম ও নিজের পাসওয়ার্ড দেবেন, তারপর গোপনীয়তা নিয়ে একটি ছোট প্রতিশ্রুতি দেখবেন।",
       noSignup: "এখানে নিজে অ্যাকাউন্ট খোলা যায় না। আপনার গবেষণা দল এই অ্যাকাউন্ট তৈরি করেছে, আর শুধু আপনি ও আপনার সঙ্গী এর সাথে যুক্ত।",
     },
     how: {
