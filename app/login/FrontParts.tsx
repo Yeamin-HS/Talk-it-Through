@@ -147,9 +147,11 @@ export function FrontHeader({ t, lang }: { t: LoginCopy; lang: Lang }) {
   );
 }
 
-/** The banner at the top of the intro card: the team's picture (public/brand/hero.png).
+/** The banner at the top of the intro card: the team's picture (public/brand/hero.jpg).
+ *  The card has the picture's shape, so it fills the card with nothing cut off (only the
+ *  last few rows, where a stray mark shows).
  *  Until it loads, or if it's missing, a dark-green card with the same words shows instead. */
-export function HeroBanner({ t, src = "/brand/hero.png" }: { t: LoginCopy; src?: string }) {
+export function HeroBanner({ t, src = "/brand/hero.jpg" }: { t: LoginCopy; src?: string }) {
   const img = useRef<HTMLImageElement>(null);
   const [state, setState] = useState<"loading" | "ok" | "failed">("loading");
   // The picture may finish (or fail) before React hydrates, when onLoad/onError never fire.
@@ -158,7 +160,7 @@ export function HeroBanner({ t, src = "/brand/hero.png" }: { t: LoginCopy; src?:
     if (el?.complete) setState(el.naturalWidth > 0 ? "ok" : "failed");
   }, []);
   return (
-    <div className="relative aspect-[664/238] w-full overflow-hidden rounded-2xl bg-[#0e3531] shadow-[0_12px_32px_-16px_rgb(0_0_0/0.45)]">
+    <div className="relative aspect-[1448/334] w-full overflow-hidden rounded-2xl bg-[#0e3531] shadow-[0_12px_32px_-16px_rgb(0_0_0/0.45)]">
       {/* Fallback: the banner's words on a dark-green wash (fixed colours: it's a picture in both themes). */}
       <div
         className={`absolute inset-0 flex flex-col justify-center gap-2 bg-[radial-gradient(120%_140%_at_85%_20%,#2f7a73_0%,#14483f_45%,#0b2d2a_100%)] px-5 sm:gap-3 sm:px-7 ${
@@ -168,13 +170,13 @@ export function HeroBanner({ t, src = "/brand/hero.png" }: { t: LoginCopy; src?:
         <p className="max-w-[70%] text-heading text-white sm:text-title xl:text-display">{t.banner.title}</p>
         <span aria-hidden className="h-1 w-12 rounded-full bg-[#7fd1c3]" />
         <p className="hidden max-w-[52%] text-small text-white/80 sm:line-clamp-2">{t.banner.subtitle}</p>
-        <span className="absolute right-3 bottom-3 inline-flex items-center gap-1.5 rounded-full bg-black/45 px-3 py-1.5 text-caption text-white sm:right-4 sm:bottom-4">
+        <span className="absolute right-4 bottom-4 hidden items-center gap-1.5 rounded-full bg-black/45 px-3 py-1.5 text-caption text-white sm:inline-flex">
           <MaskIcon name="lock-24-ink" size={14} />
           {t.privateStudy}
         </span>
       </div>
       {state !== "failed" && (
-        // eslint-disable-next-line @next/next/no-img-element -- size unknown until the team adds the file
+        // eslint-disable-next-line @next/next/no-img-element -- one small static picture
         <img
           ref={img}
           src={src}
@@ -182,7 +184,7 @@ export function HeroBanner({ t, src = "/brand/hero.png" }: { t: LoginCopy; src?:
           fetchPriority="high"
           onLoad={() => setState("ok")}
           onError={() => setState("failed")}
-          className={`absolute inset-0 size-full object-cover object-left transition-opacity duration-500 ${state === "ok" ? "opacity-100" : "opacity-0"}`}
+          className={`absolute inset-0 size-full object-cover object-top transition-opacity duration-500 ${state === "ok" ? "opacity-100" : "opacity-0"}`}
         />
       )}
     </div>

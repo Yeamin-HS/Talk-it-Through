@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { getAuth } from "@/lib/auth";
 import { IconWell, type IconName } from "@/components/ui/Icon";
 import { COPY, LANG_COOKIE, toLang } from "./copy";
+import { CoupleDoodle } from "./CoupleDoodle";
 import { FrontHeader, FrontIllustrations, HeroBanner, HowItWorks, InfoLink } from "./FrontParts";
 import LoginForm from "./LoginForm";
 
@@ -65,6 +66,7 @@ export default async function LoginPage({
                 </li>
               ))}
             </ul>
+            <CoupleDoodle className="mx-auto mt-3 w-full max-w-[300px] lg:mt-auto lg:max-w-[360px]" />
           </section>
         </div>
 
