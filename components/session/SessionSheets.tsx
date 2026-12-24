@@ -28,7 +28,7 @@ export function HelpSheet({ open, onClose, onPause }: { open: boolean; onClose: 
   );
 }
 
-/** Leave (T3) ends the session for both. Keeping the summary and plan is optional, off by
+/** Leave (T3) ends the session for both. Keeping what they worked out together is optional, off by
  *  default, offered only once something shared exists, and kept only if the partner
  *  chooses it too (§8.3). */
 export function LeaveSheet({
@@ -52,16 +52,16 @@ export function LeaveSheet({
         <p className="text-body text-ink-2">
           This ends the session for both of you. {partnerLabel} will see that you left.
           {canKeep && keep
-            ? ` ${partnerLabel} can choose to keep the summary and plan too; if not, everything is deleted.`
+            ? ` ${partnerLabel} can choose to keep it too; if not, everything is deleted.`
             : " Everything from it is deleted."}
         </p>
         {canKeep && (
           <div className="flex items-start gap-3 rounded-2xl border border-border bg-surface p-4">
             <div className="min-w-0 flex-1">
-              <p className="text-label text-ink">Keep the summary and plan</p>
-              <p className="text-small text-ink-3">Optional. Kept only if {partnerLabel} chooses it too. Your private writing is always deleted.</p>
+              <p className="text-label text-ink">Keep what you worked out</p>
+              <p className="text-small text-ink-3">Your summaries, shared view, options and plan. Kept only if {partnerLabel} chooses it too. Your private writing is always deleted.</p>
             </div>
-            <Toggle checked={keep} onChange={setKeep} label="Keep the summary and plan" />
+            <Toggle checked={keep} onChange={setKeep} label="Keep what you worked out" />
           </div>
         )}
         <Button onClick={() => onLeave(canKeep && keep)}>Leave session</Button>

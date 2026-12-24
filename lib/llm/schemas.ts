@@ -35,16 +35,18 @@ const Overlap = z.object({
   suggestedPlan: text(600),
 });
 
+const Question = z.object({ text: text(300), replies: z.array(text(40)).max(3) });
+
 export const SCHEMAS = {
   put_into_words: z.object({ rewritten: text(4000) }),
   // "No questions needed" = an empty list (spec §9.2). Quick replies are the
   // tap-to-answer pills of screen 09.
-  clarify: z.object({
-    questions: z.array(z.object({ text: text(300), replies: z.array(text(40)).max(3) })).max(2),
-  }),
+  clarify: z.object({ questions: z.array(Question).max(2) }),
+  // The follow-up round, only when both asked for more: 2 + 3 = at most 5 each (QUESTIONS_MAX).
+  clarify_more: z.object({ questions: z.array(Question).max(3) }),
   summarize_own: OwnSummary,
   rewrite_own: OwnSummary,
-  // forB only when B's language or tone differs from A's (DR8: output language per person).
+  // forB only when B's tone differs from A's (DR9). Always in English: both read it.
   shared_view: z.object({ forA: Insights, forB: Insights.optional() }),
   // 2–3 unranked ideas (DR3), per person like shared_view.
   options: z.object({ forA: Options, forB: Options.optional() }),

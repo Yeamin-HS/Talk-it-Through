@@ -69,12 +69,15 @@ export function SettingsForm({ initial, partnerLabel, max }: { initial: Settings
           value={v.outputLanguage}
           onChange={(x) => set("outputLanguage", x)}
           options={[
-            { value: "mixed", label: "Mixed" },
+            { value: "mixed", label: "As I write" },
             { value: "english", label: "English" },
             { value: "bangla", label: "বাংলা", lang: "bn" },
           ]}
         />
-        <p className="text-small text-ink-3">Each of you picks your own. Banglish stays Banglish.</p>
+        <p className="text-small text-ink-3">
+          &ldquo;As I write&rdquo; answers in the language you use: English, Bangla or Banglish. Summaries, the shared view and
+          options are always in English, so you both read the same words.
+        </p>
       </section>
 
       <section className="flex flex-col gap-2">

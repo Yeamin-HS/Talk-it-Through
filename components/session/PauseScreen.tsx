@@ -8,7 +8,8 @@ import { COOLDOWN_MS } from "@/lib/session/machine";
 import type { SessionView } from "@/lib/session/views";
 
 // Screen 18 "Pause & cool-down" (dark tokens). Either partner can pause or
-// leave (T3); the session resumes when both are here and both tap "I'm ready".
+// leave (T3); the session resumes when both are here and the timer ends, or
+// sooner if both tap "I'm ready". The server does it (lib/session/machine.ts), so both move together.
 function pauseLabel(v: SessionView): string {
   const who = v.pause?.byMe ? "you" : v.partner.label;
   switch (v.pause?.kind) {
@@ -37,7 +38,7 @@ function useClock(startIso: string) {
   const ss = Math.floor((left % 60_000) / 1000);
   // 10 s cycle: breathe in for 4, out for 6 (matches .animate-breathe)
   const phase = (now % 10_000) < 4_000 ? "Breathe in" : "Breathe out";
-  return { timer: `${mm}:${String(ss).padStart(2, "0")}`, phase };
+  return { over: left === 0, timer: `${mm}:${String(ss).padStart(2, "0")}`, phase };
 }
 
 export function PauseScreen({
@@ -49,7 +50,7 @@ export function PauseScreen({
   act: (body: object) => Promise<boolean>;
   onLeave: () => void;
 }) {
-  const { timer, phase } = useClock(view.pause?.at ?? new Date().toISOString());
+  const { over, timer, phase } = useClock(view.pause?.at ?? new Date().toISOString());
   const [busy, setBusy] = useState(false);
   const p = view.partner;
   const partnerLeft = view.pause?.kind === "leave" && !view.pause.byMe;
@@ -105,14 +106,22 @@ export function PauseScreen({
           </div>
         </div>
 
-        <Button onClick={imReady} disabled={view.me.ready || busy}>
-          {view.me.ready ? `Waiting for ${p.label}…` : "I'm ready"}
-        </Button>
+        {over ? (
+          <p className="text-body text-ink" role="status">
+            {p.presence === "here"
+              ? "Taking you both back to where you were…"
+              : `${p.label} is offline. You'll both go back as soon as they're here.`}
+          </p>
+        ) : (
+          <Button onClick={imReady} disabled={view.me.ready || busy}>
+            {view.me.ready ? `Waiting for ${p.label}…` : "I'm ready"}
+          </Button>
+        )}
         <Button variant="secondary" onClick={onLeave} disabled={busy}>
           Leave session
         </Button>
         <p className="text-small text-ink-3">
-          We continue when you both tap &ldquo;I&apos;m ready&rdquo;. Leaving ends the session for both of you.
+          You both go back by yourselves when the timer ends, or sooner if you both tap &ldquo;I&apos;m ready&rdquo;. Leaving ends the session for both of you.
         </p>
       </div>
     </div>

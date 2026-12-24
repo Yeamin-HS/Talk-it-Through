@@ -150,6 +150,31 @@ export function BothTap({
   );
 }
 
+/** "Show options" (T2), offered for every topic until the options exist: on the shared view, and
+ *  still while planning, in case one partner started the plan before both had asked. */
+export function AskForOptions({ view, act, note }: { view: SessionView; act: Act; note?: string }) {
+  const [busy, setBusy] = useState(false);
+  if (view.optionsReady) return null;
+  return (
+    <div className="flex flex-col gap-2">
+      <BothTap
+        title="Want a few ideas from the AI?"
+        label="Show options"
+        mine={view.me.wantsOptions}
+        theirs={view.partner.wantsOptions}
+        partnerLabel={view.partner.label}
+        onTap={async () => {
+          setBusy(true);
+          await act({ type: "want_options" });
+          setBusy(false);
+        }}
+        busy={busy}
+      />
+      {note && <p className="text-small text-ink-3">{note}</p>}
+    </div>
+  );
+}
+
 const CHOICE_TEXT = {
   plan: ["You chose to write your own plan.", "chose to write your own plan."],
   done: ["You chose to take it from here.", "chose to take it from here."],

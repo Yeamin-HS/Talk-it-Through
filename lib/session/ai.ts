@@ -12,14 +12,14 @@
 import { after } from "next/server";
 import type { ObjectId } from "mongodb";
 import { getCollection } from "@/lib/db";
-import type { UserDoc } from "@/lib/auth";
+import type { Role, UserDoc } from "@/lib/auth";
 import { LlmUnavailable, callLLM } from "@/lib/llm/provider";
 import { overlapsPrivate } from "@/lib/llm/overlap";
 import type { InsightsOut, OptionOut, OverlapOut, SuggestionOut } from "@/lib/llm/schemas";
 import type { Reader, SharedInput } from "@/lib/llm/prompts";
 import { logEvent } from "@/lib/log/events";
 import { screenText } from "@/lib/safety/keywords";
-import { ACTIVE_STATES, AI_GIVE_UP_MS, AI_RETRY_MS, isActive, isPlanMode } from "./machine";
+import { ACTIVE_STATES, AI_GIVE_UP_MS, AI_RETRY_MS, bothWantMore, isActive, isPlanMode } from "./machine";
 import * as content from "./content";
 import {
   getSession, pauseSession, refresh, rememberedSession, safetyStop, type AiBreak, type Participant, type SessionDoc,
@@ -29,7 +29,7 @@ const LOCK_MS = 5 * 60_000; // longer than one job with all its retries
 const MAX_JOBS_PER_RUN = 6;
 
 export type AiJob =
-  | { kind: "check" | "clarify" | "summarize" | "rewrite"; i: number }
+  | { kind: "check" | "clarify" | "clarify_more" | "summarize" | "rewrite"; i: number }
   | { kind: "shared_view" }
   | { kind: "overlap" }
   | { kind: "options" }
@@ -46,18 +46,22 @@ export function nextAiJob(s: SessionDoc): AiJob | null {
   }
   if (!isActive(s.state)) return null;
   const both = ps.length === 2 && ps.every((p) => p.submittedAt);
-  // Plan-together mode: once both lists are in (and checked), one plan_overlap call. Nothing else.
-  if (isPlanMode(s)) return s.state === "telling" && both && !s.sharedAt ? { kind: "overlap" } : null;
+  // Plan-together mode: once both lists are in (and checked), one plan_overlap call. No questions or
+  // summaries; options and a suggestion only if both ask (below).
+  if (isPlanMode(s) && s.state === "telling") return both && !s.sharedAt ? { kind: "overlap" } : null;
   if (s.state === "telling" && both) {
     // DR1: no AI output until both have shared their side.
     const i = ps.findIndex((p) => p.questionCount === undefined);
     if (i >= 0) return { kind: "clarify", i };
   }
-  if (both && ["telling", "clarifying", "reviewing_own"].includes(s.state)) {
-    const i = ps.findIndex((p) => p.clarifiedAt && !p.summaryAt);
-    if (i >= 0) return { kind: "summarize", i };
+  if (s.state === "clarifying" && bothWantMore(s)) {
+    const i = ps.findIndex((p) => p.moreCount === undefined);
+    if (i >= 0) return { kind: "clarify_more", i };
   }
   if (s.state === "reviewing_own") {
+    // Not before: the couple may still ask for more questions, and the summary must use every answer.
+    const n = ps.findIndex((p) => !p.summaryAt);
+    if (n >= 0) return { kind: "summarize", i: n };
     const i = ps.findIndex((p) => p.rewriting);
     if (i >= 0) return { kind: "rewrite", i };
     if (ps.every((p) => p.ownConfirmedAt) && !s.sharedAt) return { kind: "shared_view" };
@@ -199,6 +203,13 @@ async function setParticipant(s: SessionDoc, i: number, set: Partial<Participant
   );
 }
 
+/** Every question this partner was asked, with their own answer (null = skipped). */
+async function answered(s: SessionDoc, p: Participant) {
+  const questions = await content.myQuestions(s._id, p.userId);
+  const answers = await content.myEntries(s._id, p.userId, "clarify_answer");
+  return questions.map((q, n) => ({ question: q.text, answer: answers.find((a) => a.index === n)?.text ?? null }));
+}
+
 async function doJob(s: SessionDoc, job: AiJob) {
   if (job.kind === "check") return check(s, job.i);
   const who = await people(s);
@@ -222,15 +233,24 @@ async function doJob(s: SessionDoc, job: AiJob) {
     return;
   }
 
+  if (job.kind === "clarify_more") {
+    // The model keeps no memory between calls: it gets the whole side and every earlier
+    // question and answer again. Only this partner's own, never the other's (§8.1).
+    const side = (await content.mySide(s._id, p.userId)) ?? "";
+    const out = await callLLM("clarify_more", { topic, side, answers: await answered(s, p), reader: me.reader }, ctx);
+    const n = out.questions.length;
+    await content.addEntry(s._id, p.userId, { kind: "clarify_questions", questions: out.questions, more: true });
+    await setParticipant(s, job.i, { moreCount: n, questionCount: (p.questionCount ?? 0) + n }, n ? ["clarifiedAt"] : []);
+    return;
+  }
+
   if (job.kind === "summarize") {
     const side = (await content.mySide(s._id, p.userId)) ?? "";
-    const questions = await content.myQuestions(s._id, p.userId);
-    const answers = await content.myEntries(s._id, p.userId, "clarify_answer");
     const aboutMe = (await (await getCollection<{ userId: ObjectId; notes?: string }>("aboutMe")).findOne({ userId: p.userId }))?.notes;
     const input = {
       topic,
       side,
-      answers: questions.map((q, n) => ({ question: q.text, answer: answers.find((a) => a.index === n)?.text ?? null })),
+      answers: await answered(s, p),
       ...(aboutMe && { aboutMe }),
       reader: me.reader,
     };
@@ -261,7 +281,7 @@ async function doJob(s: SessionDoc, job: AiJob) {
 }
 
 /** entry_check (heat + safety in one call, §9.2) on this partner's entries since the last
- *  check: a side, all clarify answers at once, or an "Explain to the AI" correction. */
+ *  check: a side, all clarify answers of a round at once, or an "Explain to the AI" correction. */
 async function check(s: SessionDoc, i: number) {
   const p = s.participants[i];
   const due = p.checkDueAt;
@@ -380,15 +400,29 @@ async function ideaOverlap(s: SessionDoc, who: People) {
   );
 }
 
-// ---------- Options and suggestion (M7): input is the shared view only (spec §9.5) ----------
+// ---------- Options and suggestion (M7): input is what both already saw only (spec §9.5) ----------
 
 async function sharedInput(s: SessionDoc, who: People, step: string): Promise<SharedInput | null> {
-  const v = await content.sharedViewDoc(s._id);
-  if (!v) return null;
   const a = s.participants.find((p) => p.role === "A")!;
   const b = s.participants.find((p) => p.role === "B")!;
   const pa = who.get(a.userId.toHexString())!;
   const pb = who.get(b.userId.toHexString())!;
+  if (isPlanMode(s)) {
+    // Where the ideas meet, which both already saw; never the private lists themselves.
+    const o = await content.readIdeaOverlap(s._id, "A");
+    if (!o) return null;
+    const only = (role: Role) => o.differences.filter((d) => d.from === role).map((d) => d.idea);
+    return {
+      topic: s.topicType,
+      a: { name: pa.name, summary: "", reader: pa.reader },
+      b: { name: pb.name, summary: "", reader: pb.reader },
+      insights: { agree: [], differ: [], misunderstandings: [] },
+      ideas: { both: o.overlaps, onlyA: only("A"), onlyB: only("B"), startingPoint: o.suggestedPlan },
+      memory: await memoryFor(s, who, step),
+    };
+  }
+  const v = await content.sharedViewDoc(s._id);
+  if (!v) return null;
   return {
     topic: s.topicType,
     a: { name: pa.name, summary: v.confirmedSummaries.A, reader: pa.reader },

@@ -25,6 +25,14 @@ const MOCKS: { [S in Step]: (i: Inputs[S]) => Output<S> } = {
     ],
   }),
 
+  clarify_more: () => ({
+    questions: [
+      { text: "When a plan is made without you, what do you wish had happened instead?", replies: ["A quick call", "Deciding together"] },
+      { text: "What would a good Eid look like for you this year?", replies: [] },
+      { text: "Is there something you would like them to understand about how this feels?", replies: [] },
+    ],
+  }),
+
   summarize_own: () => ({
     summary:
       "I want us to make our Eid plans together and early. When we always go to the same family, it feels decided without me, and I'd like a fair turn for both families. I'm not saying your family doesn't matter.",

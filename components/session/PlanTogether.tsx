@@ -7,11 +7,12 @@ import { MaskIcon } from "@/components/ui/Icon";
 import { InsightBlock } from "@/components/ui/InsightBlock";
 import { Note } from "@/components/ui/Note";
 import type { SessionView } from "@/lib/session/views";
-import { Working, type Act } from "./CoreBits";
+import { AskForOptions, Working, type Act } from "./CoreBits";
 
 // Screen 22 "Plan together" (spec §7.3 plan-together mode, DR7). Each partner listed
 // ideas privately; the AI shows, in its own words, what they both listed, what only one
-// listed, and a starting point. Either partner can take it or write their own (T3).
+// listed, and a starting point. Either partner can take it or write their own (T3), or
+// both can ask for options first (T2).
 export function PlanTogether({ view, act }: { view: SessionView; act: Act }) {
   const [busy, setBusy] = useState(false);
   const ideas = view.ideas;
@@ -45,6 +46,7 @@ export function PlanTogether({ view, act }: { view: SessionView; act: Act }) {
         <p className="whitespace-pre-line text-body text-ink">{ideas.suggestedPlan}</p>
       </section>
       <Note tone="AI">This is in the AI&apos;s own words, not your lists. It&apos;s an idea, not a decision.</Note>
+      <AskForOptions view={view} act={act} />
       <Button onClick={() => run("use_suggested_plan")} disabled={busy}>
         Use this as our plan
       </Button>

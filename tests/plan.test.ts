@@ -115,10 +115,38 @@ test("Write our own instead: an empty plan; nothing kept without a joint save", 
   assert.equal(await db.collection("ideaOverlaps").countDocuments({ sessionId: sid() }), 0);
 });
 
-test("gates: the suggestion only in plan mode; no options or summary steps in plan mode", async () => {
-  await toIdeas();
-  assert.equal((await act(A, { type: "want_options" })).status, 409, "no options in plan mode");
+test("options in plan mode: both taps, a suggestion, then the starting point; all kept by a joint save", async () => {
+  const a0 = await toIdeas();
+  let a = await actJson(A, { type: "want_options" });
+  assert.deepEqual([a.state, a.me.wantsOptions, a.options], ["shared_review", true, null], "one tap is not enough");
+  await act(B, { type: "want_options" });
+  a = await until(A, (v) => v.state === "options_shown" && v.options, "options");
+  assert.deepEqual([a.step, a.options.list.length], [4, 3]);
+  for (const d of [A, B]) await act(d, { type: "want_suggestion" });
+  await until(A, (v) => v.options?.suggestion, "suggestion");
+  a = await actJson(A, { type: "use_suggested_plan" });
+  assert.deepEqual([a.state, a.plan.text], ["planning", a0.ideas.suggestedPlan]);
+  for (const d of [A, B]) await act(d, { type: "plan_agree", rev: 0 });
+  for (const d of [A, B]) await act(d, { type: "save_choice", choice: "save" });
+  for (const d of [A, B]) await act(d, { type: "finish" });
+  a = await until(A, (v) => v.state === "closed", "closed");
+  assert.ok(a.saved && a.ideas && a.options.list.length === 3 && a.options.suggestion && a.plan.text);
+});
 
+test("options can still be asked for after one partner started the plan; the plan is kept", async () => {
+  await toIdeas();
+  await act(A, { type: "write_plan" });
+  await act(A, { type: "plan_edit", text: "1. Our own idea.", rev: 0 });
+  await act(A, { type: "want_options" });
+  await act(B, { type: "want_options" });
+  await until(B, (v) => v.state === "options_shown" && v.options, "options");
+  const b = await actJson(B, { type: "write_plan" });
+  assert.deepEqual([b.state, b.plan.text, b.optionsReady], ["planning", "1. Our own idea.", true]);
+  assert.equal((await act(B, { type: "want_options" })).status, 409, "once");
+  assert.equal((await view(A)).state, "planning", "stays in planning");
+});
+
+test("gates: the suggested plan only in plan mode", async () => {
   await toTelling("disagreement");
   for (const d of [A, B]) await act(d, { type: "submit_side", text: "my side" });
   const a = await until(A, (v) => v.state === "clarifying", "clarifying (not plan mode)");

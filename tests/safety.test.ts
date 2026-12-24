@@ -136,6 +136,7 @@ test("a cue in a clarify answer, or in an own edit, stops the session too", asyn
   for (const d of [A, B]) await act(d, { type: "submit_side", text: "my side" });
   await until(A, (v) => v.state === "clarifying", "clarifying");
   for (const d of [A, B]) await act(d, { type: "answer", index: 0, text: null });
+  await act(A, { type: "more_questions", yes: false });
   await until(B, (v) => v.me.summary, "B summary");
   const b = await actJson(B, { type: "edit", text: "She slapped me again and I'm scared." });
   assert.deepEqual([b.state, b.showHelp], ["stopped", true]);

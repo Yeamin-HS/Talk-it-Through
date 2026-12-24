@@ -4,7 +4,7 @@
 //   waiting → check_in → telling → clarifying → reviewing_own → shared_review
 //           → [options_shown → recommendation_shown] → planning → wrap_up → closed
 //   waiting → cancelled            (Not now / Cancel / 30-min timeout)
-//   any active → paused → back to the previous state (both present + both "I'm ready")
+//   any active → paused → back to the previous state (both present, and both "I'm ready" or the 2 minutes are over)
 //   any active → safety_stop       (§8.7)
 //   any active or paused → closed, or → wrap_up (Leave: ends the session for both; → wrap_up
 //                                    when the leaver wants to keep it and the partner decides too)
@@ -40,16 +40,15 @@ const LEAVE = ["wrap_up", "closed"] as const;
 export const TRANSITIONS: Record<SessionState, readonly SessionState[]> = {
   waiting: ["check_in", "cancelled"],
   check_in: ["telling", ...PAUSE_OR_STOP, ...LEAVE],
-  // telling → reviewing_own when clarify returns "no questions needed" (§9.2);
   // telling → shared_review in plan-together mode (both idea lists → where they meet, screen 22)
-  telling: ["clarifying", "reviewing_own", "shared_review", ...PAUSE_OR_STOP, ...LEAVE],
+  telling: ["clarifying", "shared_review", ...PAUSE_OR_STOP, ...LEAVE],
   clarifying: ["reviewing_own", ...PAUSE_OR_STOP, ...LEAVE],
   reviewing_own: ["shared_review", ...PAUSE_OR_STOP, ...LEAVE],
   // → reviewing_own: "Something's missing" (that partner only); → wrap_up: "We'll take it from here"
   shared_review: ["reviewing_own", "options_shown", "planning", ...PAUSE_OR_STOP, ...LEAVE],
   options_shown: ["recommendation_shown", "planning", ...PAUSE_OR_STOP, ...LEAVE],
   recommendation_shown: ["planning", ...PAUSE_OR_STOP, ...LEAVE],
-  planning: [...PAUSE_OR_STOP, ...LEAVE],
+  planning: ["options_shown", ...PAUSE_OR_STOP, ...LEAVE], // → options: one partner may start the plan before both asked
   wrap_up: ["closed", ...PAUSE_OR_STOP],
   // Resume goes back to prevState only (guard). → closed: the end-of-session rules (M9).
   // → safety_stop: a safety check can finish while the session is paused (§8.7).
@@ -70,7 +69,7 @@ export const AWAY_NOTICE_MS = 45_000; // "Your partner seems to be offline. We'l
 export const AUTO_PAUSE_MS = 2 * 60_000; // absent 2 min mid-session → paused
 export const WAIT_TIMEOUT_MS = 30 * 60_000; // waiting room auto-cancel
 export const WRAP_UP_TIMEOUT_MS = 10 * 60_000; // wrap_up → closed
-export const COOLDOWN_MS = 2 * 60_000; // the breathing pause timer
+export const COOLDOWN_MS = 2 * 60_000; // the breathing pause timer; when it ends, the session resumes by itself
 export const AI_RETRY_MS = 60_000; // assistant break: try again every 60 s (§9.3)
 export const AI_GIVE_UP_MS = 10 * 60_000; // …for up to 10 minutes, then pause
 export const CONTENT_TTL_MS = 24 * 60 * 60_000; // content purgeAfter (§8.3); a session older than this can't go on
@@ -87,7 +86,9 @@ export interface MachineParticipant {
   lastSeenAt?: Date;
   checkIn?: { rating: number; at: Date };
   submittedAt?: Date;
-  clarifiedAt?: Date;
+  clarifiedAt?: Date; // answered or skipped every question asked so far
+  wantsMore?: boolean; // "Ask us more questions" (true) or "Go to our summaries" (false); needs both (T2)
+  moreCount?: number; // follow-up questions written after both said yes
   ownConfirmedAt?: Date;
   fairAt?: Date;
   wantsOptions?: boolean;
@@ -102,7 +103,9 @@ export interface MachineSession {
   state: SessionState;
   topicType?: TopicType; // "plan" = plan-together mode: ideas → where they meet → plan
   prevState?: SessionState;
+  pause?: { at: Date };
   planSkipped?: boolean;
+  optionsAt?: Date; // the options exist
   wrapUpAt?: Date;
   left?: { at: Date }; // a partner tapped Leave: the session ends (T3)
   participants: MachineParticipant[];
@@ -113,6 +116,13 @@ type Guard = (s: MachineSession, now: number) => string | null; // null = allowe
 const both = (s: MachineSession, ok: (p: MachineParticipant) => boolean) =>
   s.participants.length === 2 && s.participants.every(ok);
 export const isPlanMode = (s: { topicType?: TopicType }) => s.topicType === "plan";
+
+/** Both tapped "Ask us more questions". */
+export const bothWantMore = (s: { participants: MachineParticipant[] }) =>
+  s.participants.length === 2 && s.participants.every((p) => p.wantsMore === true);
+
+/** Both tapped "Show options" (T2), and found the shared view fair (plan-together mode has no fair step). */
+const bothAskedForOptions = (s: MachineSession) => both(s, (p) => !!p.wantsOptions && (isPlanMode(s) || !!p.fairAt));
 
 const onlyByLeaving: Guard = () => "only_by_leaving";
 
@@ -126,14 +136,19 @@ const GUARDS: Partial<Record<`${SessionState}>${SessionState}`, Guard>> = {
     both(s, (p) => !!p.joinedAt && isPresent(p.lastSeenAt, now)) ? null : "both_must_be_here",
   "check_in>telling": (s) => (both(s, (p) => !!p.checkIn) ? null : "both_must_check_in"),
   "telling>clarifying": (s) => (isPlanMode(s) ? "plan_mode" : both(s, (p) => !!p.submittedAt) ? null : "both_must_submit"),
-  "telling>reviewing_own": (s) => (isPlanMode(s) ? "plan_mode" : both(s, (p) => !!p.submittedAt) ? null : "both_must_submit"),
   "telling>shared_review": (s) => (!isPlanMode(s) ? "not_plan_mode" : both(s, (p) => !!p.submittedAt) ? null : "both_must_submit"),
-  "clarifying>reviewing_own": (s) => (both(s, (p) => !!p.clarifiedAt) ? null : "both_must_answer_or_skip"),
+  // Then the offer of more questions: one "no" is enough to move on; two "yes" means the
+  // follow-up questions must be written and answered (or skipped) first.
+  "clarifying>reviewing_own": (s) =>
+    !both(s, (p) => !!p.clarifiedAt) ? "both_must_answer_or_skip"
+    : s.participants.some((p) => p.wantsMore === false) || both(s, (p) => p.moreCount !== undefined) ? null
+    : "both_must_decide_on_more",
   "reviewing_own>shared_review": (s) => (both(s, (p) => !!p.ownConfirmedAt) ? null : "both_must_confirm"),
   "shared_review>reviewing_own": (s) =>
     s.participants.some((p) => !p.ownConfirmedAt) ? null : "nobody_reopened_their_summary",
-  "shared_review>options_shown": (s) =>
-    !isPlanMode(s) && both(s, (p) => !!p.fairAt && !!p.wantsOptions) ? null : "both_must_ask_for_options",
+  "shared_review>options_shown": (s) => (bothAskedForOptions(s) ? null : "both_must_ask_for_options"),
+  // Once only: after the options, "Write our own plan" comes back here for good.
+  "planning>options_shown": (s) => (bothAskedForOptions(s) && !s.optionsAt ? null : "both_must_ask_for_options"),
   // Plan-together mode is lighter: there are no summaries to find fair, so either partner
   // can take the starting point or write their own (T3).
   "shared_review>planning": (s) => (isPlanMode(s) || both(s, (p) => !!p.fairAt) ? null : "both_must_find_it_fair"),
@@ -149,10 +164,16 @@ const GUARDS: Partial<Record<`${SessionState}>${SessionState}`, Guard>> = {
       : "both_must_finish",
 };
 
-/** paused → the state it came from, when both are present and both tapped "I'm ready". */
+/** The 2-minute pause timer has run out: no need to tap "I'm ready" any more. */
+export const pauseOver = (s: { pause?: { at: Date } }, now = Date.now()) =>
+  !!s.pause && now - s.pause.at.getTime() >= COOLDOWN_MS;
+
+/** paused → the state it came from, when both are present and either both tapped
+ *  "I'm ready" or the timer ran out. */
 const resumeGuard = (to: SessionState): Guard => (s, now) => {
   if (to !== s.prevState) return "can_only_resume_previous_state";
-  return both(s, (p) => !!p.readyAt && isPresent(p.lastSeenAt, now)) ? null : "both_must_be_ready";
+  const over = pauseOver(s, now);
+  return both(s, (p) => (over || !!p.readyAt) && isPresent(p.lastSeenAt, now)) ? null : "both_must_be_ready";
 };
 
 export type Check = { ok: true } | { ok: false; reason: string };
@@ -177,6 +198,7 @@ export const AUTO_ADVANCE: readonly [SessionState, SessionState][] = [
   ["shared_review", "options_shown"], // both found it fair and both tapped Show options (T2)
   ["options_shown", "recommendation_shown"], // both tapped Suggest one (T2)
   ["planning", "wrap_up"], // both tapped We agree
+  ["planning", "options_shown"], // both asked for options after one started the plan (T2)
 ];
 
 // ---------- Session step (SessionBar / web stepper, DESIGN.md §2) ----------
@@ -185,8 +207,10 @@ const STEP: Partial<Record<SessionState, number>> = {
   check_in: 1, telling: 2, clarifying: 3, reviewing_own: 4, shared_review: 5,
   options_shown: 6, recommendation_shown: 6, planning: 6, wrap_up: 6,
 };
-// Plan-together mode has 4 steps: Check-in, Your ideas, Where ideas meet, Your plan.
-const PLAN_STEP: Partial<Record<SessionState, number>> = { check_in: 1, telling: 2, shared_review: 3, planning: 4, wrap_up: 4 };
+// Plan-together mode has 4 steps: Check-in, Your ideas, Where ideas meet, Your plan (options are part of it).
+const PLAN_STEP: Partial<Record<SessionState, number>> = {
+  check_in: 1, telling: 2, shared_review: 3, options_shown: 4, recommendation_shown: 4, planning: 4, wrap_up: 4,
+};
 
 export function stepOf(state: SessionState, topicType?: TopicType): number | null {
   return (topicType === "plan" ? PLAN_STEP : STEP)[state] ?? null;
@@ -209,6 +233,9 @@ export type PauseKind = (typeof PAUSE_KINDS)[number];
 export const NOTE_MAX = 280;
 export const SIDE_MAX = 4000; // "Your side"
 export const ANSWER_MAX = 1000; // a clarify answer or an "Explain to the AI" correction
+/** Clarifying questions per partner: at most 2 first, then up to 3 more if both ask
+ *  (the per-round limits are in lib/llm/schemas.ts). */
+export const QUESTIONS_MAX = 5;
 export const SUMMARY_MAX = 1500; // "Edit myself"
 export const PLAN_MAX = 2000; // the couple's plan
 export const EXPLAIN_REASONS = ["too_strong", "missed_something", "wrong_feeling"] as const;

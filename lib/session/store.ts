@@ -41,7 +41,7 @@ export interface Participant extends MachineParticipant {
   role: Role;
   lastSeenAt?: Date; // in-session heartbeat
   // AI progress for this partner (no content; the content is in privateEntries / privateSummaries)
-  questionCount?: number; // clarify result; 0 = no questions needed
+  questionCount?: number; // questions asked so far, follow-ups included; 0 = none needed
   answeredCount?: number; // questions answered or skipped
   summaryAt?: Date; // own summary ready to review
   rewriting?: boolean; // an "Explain to the AI" rewrite is pending
@@ -211,7 +211,7 @@ async function step(s: SessionDoc, now: number): Promise<SessionDoc | null> {
 
   if (s.state === "paused" && s.prevState && checkTransition(s, s.prevState, now).ok) {
     const clearReady = Object.fromEntries(s.participants.map((_, i) => [`participants.${i}.readyAt`, ""] as const));
-    if (s.pause) await logEvent("resume", ctxOf(s), { to: s.prevState, after: s.pause.kind, pausedMs: now - s.pause.at.getTime() });
+    if (s.pause) await logEvent("resume", ctxOf(s), { to: s.prevState, after: s.pause.kind, pausedMs: now - s.pause.at.getTime(), auto: !s.participants.every((p) => p.readyAt) });
     return (await move(s, s.prevState, {}, { prevState: "", pause: "", ...clearReady })) ?? reread();
   }
 
@@ -232,9 +232,8 @@ async function step(s: SessionDoc, now: number): Promise<SessionDoc | null> {
       return (await move(s, "shared_review")) ?? reread();
     }
     if (s.state === "telling" && !isPlanMode(s) && s.participants.every((p) => p.questionCount !== undefined)) {
-      // clarify asked nobody anything → straight to the summaries (§9.2)
-      const to = s.participants.every((p) => p.questionCount === 0) ? "reviewing_own" : "clarifying";
-      if (checkTransition(s, to, now).ok) return (await move(s, to)) ?? reread();
+      // Even if clarify asked nobody anything: the couple can still ask for questions.
+      if (checkTransition(s, "clarifying", now).ok) return (await move(s, "clarifying")) ?? reread();
     }
     if (s.state === "reviewing_own" && s.sharedAt && checkTransition(s, "shared_review", now).ok) {
       return (await move(s, "shared_review")) ?? reread();
@@ -432,7 +431,7 @@ export async function leave(s: SessionDoc, userId: ObjectId, keep = false): Prom
   return { status: "ok", session: await refresh(out) }; // a partner who already finished → closes now
 }
 
-/** "I'm ready" while paused. Resumes when both are ready and present. */
+/** "I'm ready" while paused. Resumes when both are ready and present (or when the timer ends, see refresh()). */
 export async function ready(s: SessionDoc, userId: ObjectId): Promise<ActionResult> {
   const i = idx(s, userId);
   if (s.state !== "paused" || i < 0) return { status: "not_allowed", reason: "not_paused" };
@@ -507,7 +506,7 @@ export async function answerQuestion(s: SessionDoc, userId: ObjectId, index: num
   return logged(await update(
     s,
     { [`participants.${g.i}.answeredCount`]: p.answeredCount ?? { $exists: false } },
-    // The answers are safety-checked together, once the last one is in (one call, §9.2).
+    // A round's answers are safety-checked together, once the last one is in (one call, §9.2).
     {
       $set: {
         [`participants.${g.i}.answeredCount`]: done + 1,
@@ -515,6 +514,25 @@ export async function answerQuestion(s: SessionDoc, userId: ObjectId, index: num
       },
     },
   ), s, userId, "clarify_answer", { index, skipped: text === null });
+}
+
+/** clarifying: the offer of more questions, once my own are done. More questions need both
+ *  (T2); one "no" moves both on to the summaries. A "yes" can be taken back until the partner says yes. */
+export async function moreQuestions(s: SessionDoc, userId: ObjectId, yes: boolean): Promise<ActionResult> {
+  const g = gate(s, userId, "clarifying");
+  if ("error" in g) return { status: "not_allowed", reason: g.error };
+  const mine = s.participants[g.i].wantsMore;
+  if (!s.participants[g.i].clarifiedAt) return { status: "not_allowed", reason: "questions_first" };
+  if (mine === yes || mine === false) return { status: "not_allowed", reason: "already_decided" };
+  const other = s.participants.findIndex((_, i) => i !== g.i);
+  return logged(await update(
+    s,
+    {
+      [`participants.${g.i}.wantsMore`]: mine ?? { $exists: false },
+      ...(mine && { [`participants.${other}.wantsMore`]: { $ne: true } }), // both said yes: it's decided
+    },
+    { $set: { [`participants.${g.i}.wantsMore`]: yes } },
+  ), s, userId, "more_questions", { yes });
 }
 
 /** reviewing_own: my summary is ready, not being rewritten, not yet confirmed. */
@@ -610,15 +628,17 @@ export async function somethingMissing(s: SessionDoc, userId: ObjectId): Promise
 
 // ---------- Options, suggestion and plan (M7) ----------
 
-/** "Show options": needs both partners (T2); moves on by itself when both found it fair and both asked. */
+/** "Show options": needs both partners (T2); moves on by itself when both found it fair and both
+ *  asked. For every topic, from the shared view or while planning. */
 export async function wantOptions(s: SessionDoc, userId: ObjectId): Promise<ActionResult> {
-  const g = gate(s, userId, "shared_review");
+  const g = gate(s, userId, s.state === "planning" ? "planning" : "shared_review");
   if ("error" in g) return { status: "not_allowed", reason: g.error };
   const p = s.participants[g.i];
-  if (!p.fairAt || p.wantsOptions) return { status: "not_allowed", reason: "fair_first" };
+  const fair = isPlanMode(s) || !!p.fairAt; // plan-together mode has no fair step
+  if (!fair || p.wantsOptions || s.optionsAt) return { status: "not_allowed", reason: "fair_first" };
   const taps = 1 + s.participants.filter((x, i) => i !== g.i && x.wantsOptions).length;
   return logged(
-    await update(s, { [`participants.${g.i}.fairAt`]: { $exists: true } }, { $set: { [`participants.${g.i}.wantsOptions`]: true } }),
+    await update(s, isPlanMode(s) ? {} : { [`participants.${g.i}.fairAt`]: { $exists: true } }, { $set: { [`participants.${g.i}.wantsOptions`]: true } }),
     s, userId, "want_options", { taps },
   );
 }
@@ -649,7 +669,7 @@ export async function choose(s: SessionDoc, userId: ObjectId, kind: Choice): Pro
   if (kind === "suggested") {
     // "Use this as our plan" (screen 22): the AI's starting point, in the chooser's language.
     const me = s.participants[idx(s, userId)];
-    const overlap = isPlanMode(s) && s.state === "shared_review" ? await readIdeaOverlap(s._id, me.role) : null;
+    const overlap = isPlanMode(s) ? await readIdeaOverlap(s._id, me.role) : null;
     if (!overlap) return { status: "not_allowed", reason: "no_suggested_plan" };
     await startPlan(s._id, overlap.suggestedPlan);
   } else if (to === "planning") await startPlan(s._id);

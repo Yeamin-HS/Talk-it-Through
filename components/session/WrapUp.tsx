@@ -16,7 +16,7 @@ import { Caption, ChoiceNote, StatusCard, type Act } from "./CoreBits";
 
 const CHOICES: { value: SaveChoice; title: string; description: string; icon: "x-24-ink" | "bookmark-24-ink" | "clock-24-ink" }[] = [
   { value: "none", title: "Don't save", description: "Everything from this session is deleted. This is the default.", icon: "x-24-ink" },
-  { value: "save", title: "Save the summary and plan", description: "Only if you both choose this", icon: "bookmark-24-ink" },
+  { value: "save", title: "Save what you worked out", description: "Your summaries, shared view, options and plan. Only if you both choose this.", icon: "bookmark-24-ink" },
   {
     value: "remember",
     title: "Remember for next time",
@@ -26,7 +26,7 @@ const CHOICES: { value: SaveChoice; title: string; description: string; icon: "x
 ];
 
 const KEEP_TEXT: Record<Exclude<SaveChoice, "none">, string> = {
-  save: "save the summary and plan",
+  save: "save what you worked out together",
   remember: "remember this for next time",
 };
 
@@ -67,7 +67,7 @@ export function WrapUp({ view, act }: { view: SessionView; act: Act }) {
 
       {view.left && !view.left.byMe && (
         <Note tone="Info" role="status">
-          {p.label} left the session. Choose below whether to keep the summary and plan, then tap Finish.
+          {p.label} left the session. Choose below whether to keep the summaries, shared view, options and plan, then tap Finish.
         </Note>
       )}
 

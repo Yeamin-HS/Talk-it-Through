@@ -5,7 +5,7 @@ import { getCollection } from "@/lib/db";
 import type { Role, UserDoc } from "@/lib/auth";
 import { isOnline, isPresent } from "@/lib/presence";
 import {
-  AWAY_NOTICE_MS, isActive, stepOf, type CancelReason, type PauseKind, type SaveChoice, type SessionState, type TopicType,
+  AWAY_NOTICE_MS, bothWantMore, isActive, stepOf, type CancelReason, type PauseKind, type SaveChoice, type SessionState, type TopicType,
 } from "./machine";
 import { canKeepOnLeave, rememberedSession, type SessionDoc } from "./store";
 import { aiStatus, type AiStatus } from "./ai";
@@ -92,6 +92,9 @@ export interface SessionView {
     questions: Question[] | null; // clarifying: the AI's questions to me
     answered: number;
     clarified: boolean;
+    /** The offer of more questions: my choice (null = not yet), and whether the follow-up round is over or under way. */
+    wantsMore: boolean | null;
+    moreAsked: boolean;
     summary: { text: string; feelings: string[]; needs: string[]; edited: boolean } | null;
     rewriting: boolean;
     confirmed: boolean;
@@ -116,6 +119,7 @@ export interface SessionView {
     // Progress only, never content (DR1, DR2).
     submitted: boolean;
     clarified: boolean;
+    wantsMore: boolean; // tapped "Ask us more questions"
     confirmed: boolean;
     fair: boolean;
     wantsOptions: boolean;
@@ -124,7 +128,9 @@ export interface SessionView {
   } & WrapUpChoices;
   /** Both confirmed summaries + insights, once both confirmed (shared_review on). */
   shared: SharedView | null;
-  /** Options (both asked) and the suggestion (both asked), in my language. */
+  /** The options exist: they can't be asked for again. */
+  optionsReady: boolean;
+  /** Options (both asked) and the suggestion (both asked), also in a saved session. */
   options: { list: OptionOut[]; suggestion: SuggestionOut | null } | null;
   /** The couple's shared plan while planning; `rev` must come back with every edit. */
   plan: { text: string; rev: number; lastBy: "me" | "partner" | null; tidied: boolean } | null;
@@ -160,14 +166,16 @@ export async function buildView(s: SessionDoc, viewerId: ObjectId, { content = t
 
   // Private content: always read with the viewer's own id (§8.1).
   const questions =
-    content && s.state === "clarifying" && (mine.questionCount ?? 0) > 0 ? await myQuestions(s._id, viewerId) : null;
+    content && s.state === "clarifying" && (mine.questionCount ?? 0) > 0
+      ? (await myQuestions(s._id, viewerId)).slice(0, mine.questionCount) // not follow-ups still being stored
+      : null;
   const sum = content && s.state === "reviewing_own" && mine.summaryAt ? await mySummary(s._id, viewerId) : null;
   // A saved session stays readable to both, until a partner deletes it for themselves (M9).
   const savedForMe = s.state === "closed" && !!s.saved && !mine.deletedAt;
   const sv =
     content && ((SHARED_STATES.includes(s.state) && s.sharedAt) || savedForMe) ? await readSharedView(s._id, mine.role) : null;
   const opts =
-    content && (s.state === "options_shown" || s.state === "recommendation_shown") && s.optionsAt
+    content && (s.state === "options_shown" || s.state === "recommendation_shown" || savedForMe) && s.optionsAt
       ? await readOptions(s._id, mine.role)
       : null;
   const planDoc = content && (s.state === "planning" || s.state === "wrap_up" || savedForMe) ? await readPlan(s._id) : null;
@@ -223,7 +231,9 @@ export async function buildView(s: SessionDoc, viewerId: ObjectId, { content = t
       submitted: !!mine.submittedAt,
       questions,
       answered: mine.answeredCount ?? 0,
-      clarified: !!mine.clarifiedAt,
+      clarified: clarified(s, mine),
+      wantsMore: mine.wantsMore ?? null,
+      moreAsked: mine.moreCount !== undefined,
       summary: sum && { text: sum.summary, feelings: sum.keyFeelings, needs: sum.keyNeeds, edited: sum.edited },
       rewriting: !!mine.rewriting,
       confirmed: !!mine.ownConfirmedAt,
@@ -247,7 +257,8 @@ export async function buildView(s: SessionDoc, viewerId: ObjectId, { content = t
       checkedIn: !!theirs.checkIn,
       ready: !!theirs.readyAt,
       submitted: !!theirs.submittedAt,
-      clarified: !!theirs.clarifiedAt,
+      clarified: clarified(s, theirs),
+      wantsMore: theirs.wantsMore === true,
       confirmed: !!theirs.ownConfirmedAt,
       fair: !!theirs.fairAt,
       wantsOptions: !!theirs.wantsOptions,
@@ -256,6 +267,7 @@ export async function buildView(s: SessionDoc, viewerId: ObjectId, { content = t
       ...choices(theirs),
     },
     shared,
+    optionsReady: !!s.optionsAt,
     options: opts && { list: opts.options, suggestion: s.suggestionAt ? opts.suggestion : null },
     plan: planDoc && {
       text: planDoc.text,
@@ -265,6 +277,11 @@ export async function buildView(s: SessionDoc, viewerId: ObjectId, { content = t
     },
     choice: s.choice ? { byMe: s.choice.by.equals(viewerId), kind: s.choice.kind } : null,
   };
+}
+
+/** Done with the questions; not while both asked for more and theirs are still being written. */
+function clarified(s: SessionDoc, p: SessionDoc["participants"][number]): boolean {
+  return !!p.clarifiedAt && !(bothWantMore(s) && p.moreCount === undefined);
 }
 
 function choices(p: SessionDoc["participants"][number]): WrapUpChoices {

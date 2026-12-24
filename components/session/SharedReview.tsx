@@ -6,7 +6,7 @@ import { InsightBlock } from "@/components/ui/InsightBlock";
 import { PartnerStatusRow } from "@/components/ui/PartnerStatusRow";
 import { SummaryCard } from "@/components/ui/SummaryCard";
 import type { SessionView } from "@/lib/session/views";
-import { BothTap, Caption, Working, type Act } from "./CoreBits";
+import { AskForOptions, Caption, Working, type Act } from "./CoreBits";
 
 // Screen 13 "Shared review" (spec §7.3 shared_review, DR2, DR3, T1). Both confirmed
 // summaries (with a content-free "edited" marker), then agree / differ /
@@ -68,15 +68,7 @@ export function SharedReview({ view, act }: { view: SessionView; act: Act }) {
               <h2 className="text-heading text-ink">You both said this feels fair</h2>
               <p className="text-small text-ink-2">What would help now? Either of you can choose.</p>
             </div>
-            <BothTap
-              title="Want a few ideas from the AI?"
-              label="Show options"
-              mine={view.me.wantsOptions}
-              theirs={p.wantsOptions}
-              partnerLabel={p.label}
-              onTap={() => run({ type: "want_options" })}
-              busy={busy}
-            />
+            <AskForOptions view={view} act={act} />
             <Button onClick={() => run({ type: "write_plan" })} disabled={busy}>
               Write our own plan
             </Button>

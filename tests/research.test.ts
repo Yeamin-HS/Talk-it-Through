@@ -48,6 +48,8 @@ test("a whole session leaves an event for every §11 item, with no content", asy
   await until(A, (v) => v.state === "clarifying", "clarifying");
   await act(A, { type: "answer", index: 0, text: `Answer ${PRIVATE.answer}` });
   await act(B, { type: "answer", index: 0, text: null });
+  await act(A, { type: "more_questions", yes: true });
+  await act(B, { type: "more_questions", yes: false });
   await until(A, (v) => v.me.summary, "A summary");
   await until(B, (v) => v.me.summary, "B summary");
   await act(A, { type: "explain", text: "Too strong.", reasons: ["too_strong"] });
@@ -77,7 +79,7 @@ test("a whole session leaves an event for every §11 item, with no content", asy
   const events = await db.collection("events").find({ sessionId: new ObjectId(id) }).sort({ at: 1 }).toArray();
   const names = new Set(events.map((e) => e.event));
   for (const n of [
-    "session_started", "joined", "transition", "check_in", "pause", "ready", "resume", "side_submitted", "clarify_answer",
+    "session_started", "joined", "transition", "check_in", "pause", "ready", "resume", "side_submitted", "clarify_answer", "more_questions",
     "summary_explain", "summary_edit", "summary_accept", "summary_reopen", "something_missing", "fair", "want_options",
     "want_suggestion", "choice", "plan_edit", "plan_agree", "save_choice", "finish", "session_closed", "survey_submitted",
     "survey_skipped", "llm_call",
@@ -95,6 +97,7 @@ test("a whole session leaves an event for every §11 item, with no content", asy
   assert.ok(byEvent("joined")[0].meta.msToJoin >= 0, "time to join");
   assert.deepEqual(byEvent("pause")[0].meta, { kind: "pause", during: "telling" });
   assert.deepEqual(byEvent("clarify_answer").map((e) => [e.role, e.meta.skipped]).sort(), [["A", false], ["B", true]]);
+  assert.deepEqual(byEvent("more_questions").map((e) => [e.role, e.meta.yes]), [["A", true], ["B", false]]);
   assert.deepEqual(byEvent("side_submitted").map((e) => [e.role, e.meta.inputMode]).sort(), [["A", "voice"], ["B", "typed"]]);
   assert.deepEqual(byEvent("want_options").map((e) => e.meta.taps), [1, 2], "first tap, then both");
   assert.ok(byEvent("check_in").every((e) => !("rating" in e.meta)), "never the check-in rating");

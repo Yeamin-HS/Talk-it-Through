@@ -9,7 +9,8 @@ import type { Act } from "./CoreBits";
 
 // Screen 17 "Micro-survey" (spec §11, RQ3): after Finish, each partner on their own,
 // under 30 seconds. The answers go to the research team only; the partner never sees
-// them. Submit or Skip → Home.
+// them. Submit → Home (no Skip, at the team's request 2026-12-24). The ratings and the
+// optional comment are stored in `surveys` (no TTL) and exported as CSV (lib/research/export.ts).
 const STATEMENTS = [
   "The summary of my side was accurate.",
   "The shared summary was fair to both of us.",
@@ -87,9 +88,6 @@ export function Survey({ view, act }: { view: SessionView; act: Act }) {
 
       <Button onClick={() => send({ type: "survey", answers, ...(comment.trim() && { comment: comment.trim() }) })} disabled={busy || !complete}>
         Submit
-      </Button>
-      <Button variant="ghost" onClick={() => send({ type: "survey_skip" })} disabled={busy}>
-        Skip
       </Button>
     </div>
   );

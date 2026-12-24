@@ -24,7 +24,7 @@ const at = (msAgo = 0) => new Date(NOW - msAgo);
 
 /** A participant who has done everything (every gate satisfied). */
 const done = (): MachineParticipant => ({
-  joinedAt: at(), lastSeenAt: at(1000), checkIn: { rating: 2, at: at() }, submittedAt: at(), clarifiedAt: at(),
+  joinedAt: at(), lastSeenAt: at(1000), checkIn: { rating: 2, at: at() }, submittedAt: at(), clarifiedAt: at(), wantsMore: false,
   ownConfirmedAt: at(), fairAt: at(), wantsOptions: true, wantsSuggestion: true, planAgreedAt: at(), readyAt: at(), doneAt: at(),
 });
 /** A participant who has only joined and is present. */
@@ -115,6 +115,20 @@ test("waiting → check_in needs both joined AND present (heartbeat < 20 s)", ()
   assert.equal(checkTransition(session("waiting", [fresh(), { lastSeenAt: at() }]), "check_in", NOW).ok, false);
 });
 
+test("clarifying → reviewing_own: one 'no' to more questions is enough; two 'yes' wait for the follow-ups", () => {
+  const go = (a: Partial<MachineParticipant>, b: Partial<MachineParticipant>) =>
+    checkTransition(session("clarifying", [{ clarifiedAt: at(), ...a }, { clarifiedAt: at(), ...b }]), "reviewing_own", NOW);
+  const undecided = { ok: false, reason: "both_must_decide_on_more" };
+  assert.deepEqual(go({}, {}), undecided);
+  assert.deepEqual(go({ wantsMore: true }, {}), undecided);
+  assert.deepEqual(go({ wantsMore: true }, { wantsMore: true }), undecided, "follow-ups not written yet");
+  assert.ok(go({ wantsMore: true }, { wantsMore: false }).ok);
+  assert.equal(go({ wantsMore: false }, { clarifiedAt: undefined }).ok, false, "the other is still answering");
+  const more = { wantsMore: true, moreCount: 3 };
+  assert.ok(go(more, more).ok);
+  assert.equal(go(more, { ...more, clarifiedAt: undefined }).ok, false, "follow-ups not answered yet");
+});
+
 test("paused resumes only to the previous state, with both ready and present", () => {
   const ready = [done(), done()];
   assert.ok(checkTransition(session("paused", ready, { prevState: "telling" }), "telling", NOW).ok);
@@ -123,6 +137,15 @@ test("paused resumes only to the previous state, with both ready and present", (
   assert.equal(checkTransition(session("paused", notReady, { prevState: "telling" }), "telling", NOW).ok, false);
   const readyButGone = [done(), { ...done(), lastSeenAt: at(30_000) }];
   assert.equal(checkTransition(session("paused", readyButGone, { prevState: "telling" }), "telling", NOW).ok, false);
+});
+
+test("paused resumes by itself once the 2 minutes are over, if both are present", () => {
+  const go = (msAgo: number, b = fresh(), to: SessionState = "telling") =>
+    checkTransition(session("paused", [fresh(), b], { prevState: "telling", pause: { at: at(msAgo) } }), to, NOW).ok;
+  assert.equal(go(119_000), false, "not before");
+  assert.ok(go(120_000), "nobody tapped I'm ready");
+  assert.equal(go(120_000, { ...fresh(), lastSeenAt: at(30_000) }), false, "waits for a partner who is away");
+  assert.equal(go(120_000, fresh(), "planning"), false, "only to where they were");
 });
 
 test("either partner can pause or leave from every active state (T3)", () => {
@@ -182,8 +205,17 @@ test("plan-together mode: ideas → where they meet → plan, without the summar
   assert.equal(checkTransition(session("telling", both), "shared_review", NOW).ok, false, "only in plan mode");
   assert.equal(checkTransition(session("telling", [done(), fresh()], plan), "shared_review", NOW).ok, false, "both lists first");
   assert.ok(checkTransition(session("shared_review", [fresh(), fresh()], plan), "planning", NOW).ok, "either partner, no fair gate");
-  assert.equal(checkTransition(session("shared_review", both, plan), "options_shown", NOW).ok, false, "no options in plan mode");
-  assert.deepEqual(["check_in", "telling", "shared_review", "planning", "wrap_up"].map((x) => stepOf(x as SessionState, "plan")), [1, 2, 3, 4, 4]);
+  const asked = { ...fresh(), wantsOptions: true };
+  assert.ok(checkTransition(session("shared_review", [asked, asked], plan), "options_shown", NOW).ok, "options without a fair gate");
+  assert.equal(checkTransition(session("shared_review", [asked, fresh()], plan), "options_shown", NOW).ok, false, "but still both (T2)");
+  assert.deepEqual(["check_in", "telling", "shared_review", "options_shown", "planning", "wrap_up"].map((x) => stepOf(x as SessionState, "plan")), [1, 2, 3, 4, 4, 4]);
+});
+
+test("options can still be asked for while planning (both, T2), once only", () => {
+  const go = (p: MachineParticipant[], extra = {}) => checkTransition(session("planning", p, extra), "options_shown", NOW).ok;
+  assert.ok(go([done(), done()]));
+  assert.equal(go([done(), { ...done(), wantsOptions: undefined }]), false, "one tap is not enough");
+  assert.equal(go([done(), done()], { optionsAt: at() }), false, "no bouncing back after the options");
 });
 
 test("auto-advance rules are legal transitions", () => {

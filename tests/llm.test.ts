@@ -3,6 +3,7 @@
 // stands in for OpenRouter. Needs the database (llmUsage, llmPace, events).
 //   npm run test:llm
 import { after, before, beforeEach, test } from "node:test";
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { connect } from "./helpers.ts";
 import type { Db, MongoClient } from "mongodb";
@@ -12,6 +13,7 @@ import {
 import { SCHEMAS, STEPS } from "../lib/llm/schemas.ts";
 import { buildPrompt } from "../lib/llm/prompts/index.ts";
 import { mockOutput } from "../lib/llm/mocks.ts";
+import { detectLanguage } from "../lib/llm/language.ts";
 import { overlapsPrivate } from "../lib/llm/overlap.ts";
 import { screenText } from "../lib/safety/keywords.ts";
 import { closeDb } from "../lib/db.ts";
@@ -71,6 +73,7 @@ test("mocks are schema-valid for every step and use no quota", async () => {
   const inputs: Record<string, unknown> = {
     put_into_words: { topic: "plan", draft: "ami chai amra eksathe thik kori", reader },
     clarify: input,
+    clarify_more: { ...input, answers: [] },
     summarize_own: { ...input, answers: [] },
     rewrite_own: { topic: "plan", summary: mockOutput("summarize_own", {} as never), explain: "x", reasons: [], reader },
     shared_view: { topic: "plan", a: { name: "A", summary: "x", reader }, b: { name: "B", summary: "y", reader } },
@@ -235,6 +238,20 @@ test("logs never contain prompt or response text", async () => {
   for (const e of events.filter((e) => e.event === "llm_call")) {
     for (const k of ["step", "model", "latencyMs", "tokensIn", "tokensOut", "retries", "fallback"]) assert.ok(k in e.meta, k);
   }
+});
+
+test("the facilitator answers in the language they wrote in; shared text is always English (DR8)", () => {
+  const { messages } = JSON.parse(readFileSync(new URL("./fixtures/mixed_language.json", import.meta.url), "utf8"));
+  for (const m of messages as { id: string; script: string; text: string }[]) {
+    assert.equal(detectLanguage(m.text), m.script === "mixed" ? "banglish" : m.script, m.id);
+  }
+  const sys = (step: "clarify" | "summarize_own", side: string, language: "mixed" | "english" = "mixed") =>
+    buildPrompt(step, { topic: "checkin", side, answers: [], reader: { language, tone: "friend" } } as never).system;
+  assert.match(sys("clarify", "আমার মা এবার একা থাকবে।"), /in Bangla script/);
+  assert.match(sys("clarify", "Ami tomar kotha bujhte parchi na."), /natural Banglish/);
+  assert.match(sys("clarify", "I feel left out."), /simple, warm English/);
+  assert.match(sys("clarify", "আমার মা এবার একা থাকবে।", "english"), /simple, warm English/, "a fixed setting wins");
+  assert.match(sys("summarize_own", "আমার মা এবার একা থাকবে।"), /always write in simple, warm English/);
 });
 
 test("verbatim overlap check (§8.2): 8 words in a row", () => {

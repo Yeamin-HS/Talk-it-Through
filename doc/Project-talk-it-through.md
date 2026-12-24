@@ -104,7 +104,7 @@ Open Claude Code in the repo and use these prompts:
 | **DR5** | Calm first; detect heat and suggest pauses; admit limits and refer to people; either partner can pause. | Check-in, pause and cool-down, heat suggestion, help directory on severity cues. |
 | **DR6** | Private by default; nothing kept unless both agree; delete for me or both; no developer access. | No saving by default, joint save with notice, delete for me or both, content purge, no passive listening. |
 | **DR7** | Invite gently, in the partner's own words; value beyond fights. | A short note to the partner on session start, a **Not now** option, plan-together and check-in topics. |
-| **DR8** | Bangla, English and Banglish; keep Bangla script. | Mixed input, **output language set per person**. |
+| **DR8** | Bangla, English and Banglish; keep Bangla script. | Mixed input. The facilitator **answers each partner in the language they wrote in** (or one they fix in Settings); everything both partners see is **in English** (changed 2026-12-25). |
 | **DR9** | Non-judgmental, culturally aware, human-sounding tone with a choice of register. | A Friend / Advisor tone setting; guardrails on religion, gender and family. |
 | **DR10** | Guard against dependence and known reasons people quit. | An anti-dependency note, notifications low by default, one-tap repair, opt-in progress. |
 
@@ -117,7 +117,7 @@ Open Claude Code in the repo and use these prompts:
 ### 5.1 Tension decisions (paper T1–T6). Implement exactly.
 - **T1:** corrections stay private. The shared view shows a content-free "edited" marker. Sharing edits is opt-in.
 - **T2:** no verdict, ever. Options appear only when **both** tap Show options. A single recommendation appears only when **both** tap Suggest one.
-- **T3:** **either** partner can pause or leave at any time. **Leave ends the session for both** (changed 2026-12-23 at the team's request; it used to give a `paused` state). Leave has an optional **Keep the summary and plan** toggle (off by default; shown only once something shared exists). Without it the session closes and everything is purged. With it the partner gets wrap-up with "X left the session" and decides too: it's kept only if both choose to keep it (§8.3). **Only deletion needs both.**
+- **T3:** **either** partner can pause or leave at any time. **Leave ends the session for both** (changed 2026-12-23 at the team's request; it used to give a `paused` state). Leave has an optional **Keep what you worked out** toggle (off by default; shown only once something shared exists). Without it the session closes and everything is purged. With it the partner gets wrap-up with "X left the session" and decides too: it's kept only if both choose to keep it (§8.3). **Only deletion needs both.**
 - **T4:** no social-media linking. Private About-me notes shape tone but are **never quoted** to the partner.
 - **T5:** memory is off by default, opt-in per session by both, with **Forget this**.
 - **T6:** help and referral appear only on severity cues. **On abuse or self-harm cues: stop joint features and show help privately** to the writer.
@@ -251,7 +251,7 @@ Partner A taps "Start a session" → picks topic + writes a short note to B
 
 ### 7.2 Presence during the session
 - Each client sends `POST /heartbeat` every 10 s while the session tab is open.
-- If a partner has been absent for over 45 s mid-session, the other sees **"Your partner seems to be offline. We'll wait."** The session auto-moves to `paused` after 2 minutes absent, and resumes when both are present and tap **I'm ready**.
+- If a partner has been absent for over 45 s mid-session, the other sees **"Your partner seems to be offline. We'll wait."** The session auto-moves to `paused` after 2 minutes absent, and resumes like any pause: when both are present and the 2-minute timer has ended, or sooner if both tap **I'm ready**.
 
 ### 7.3 State machine (`lib/session/machine.ts`)
 
@@ -259,10 +259,10 @@ Partner A taps "Start a session" → picks topic + writes a short note to B
 waiting → check_in → telling → clarifying → reviewing_own → shared_review
         → [options_shown → recommendation_shown] → planning → wrap_up → closed
 waiting → cancelled          (Not now / Cancel / 30-min timeout)
-any active → paused → back to previous state (both present + both tap "I'm ready")
+any active → paused → back to previous state (both present, and the 2-minute timer ended or both tapped "I'm ready")
 any active → safety_stop     (§8.7)
 any active or paused → closed   (Leave, T3; nothing kept)
-any active or paused → wrap_up  (Leave with "Keep the summary and plan"; the partner decides)
+any active or paused → wrap_up  (Leave with "Keep what you worked out"; the partner decides)
 ```
 
 | State | What happens | Gate to move on |
@@ -270,15 +270,15 @@ any active or paused → wrap_up  (Leave with "Keep the summary and plan"; the p
 | **waiting** | As in §7.1. | Both joined and present. |
 | **check_in** | Calm first: each partner rates how they feel (1–5). If either rates high tension, offer a 2-minute cool-down. | Both done. |
 | **telling** | Each partner writes or speaks their side **privately**. "Help me put this into words" rewrites only their own draft. The UI shows "Waiting for your partner to share their side." | Both submitted. |
-| **clarifying** | The AI asks each partner 1–2 private questions. Answer or skip. | Both done. |
+| **clarifying** | The AI asks each partner up to 2 private questions. Answer or skip. Then both are offered more: only if **both** tap **Ask us more questions** (T2) does the AI ask each up to 3 more (**5 at most each**), building on their own side and earlier answers. The offer comes once. | Both done, and either one partner taps **Go to our summaries** or both have finished the follow-ups. |
 | **reviewing_own** | A private AI summary is shown only to its author: **Accept / Edit myself / Explain to the AI**. The partner's status chip shows progress but not content. | Both confirm. |
 | **shared_review** | Both see their confirmed summaries (with an "edited" marker if edited), then **Where you agree / Where you differ / Possible misunderstandings**. Each taps **This is fair** or **Something's missing** (which sends that partner back to `reviewing_own`). | Both tap This is fair. |
-| **options_shown** | Only if both tap **Show options**: 2–3 unranked cards, each with why it might help and what it asks of A and of B. **Suggest one** needs both taps (T2). There is also **We'll take it from here**. | Optional. |
+| **options_shown** | For every topic. Only if both tap **Show options**, on the shared view or still while planning (once per session): 2–3 unranked cards, each with why it might help and what it asks of A and of B. **Suggest one** needs both taps (T2). There is also **We'll take it from here**. | Optional. |
 | **planning** | The couple writes their own plan. The AI only tidies wording on request. Both tap **We agree**. | Both agree, or skip. |
-| **wrap_up** | Save choices: **Don't save** (default) / **Save summary and plan** / **Remember for next time** (both must choose it); **Forget this**; **Delete for me**; **Delete for both** (needs both). An anti-dependency note, then the micro-survey (§11). | Both done, or a 10-minute timeout. |
+| **wrap_up** | Save choices: **Don't save** (default) / **Save what you worked out** (summaries, shared view, options, plan) / **Remember for next time** (both must choose it); **Forget this**; **Delete for me**; **Delete for both** (needs both). An anti-dependency note, then the micro-survey (§11). | Both done, or a 10-minute timeout. |
 | **closed** | Content is purged unless both chose to save (§8.3). | none |
 
-**Plan-together mode:** the same skeleton, lighter. Each partner lists ideas privately, the AI highlights overlaps and differences, and the couple picks or writes a plan.
+**Plan-together mode:** the same skeleton, lighter. Each partner lists ideas privately, the AI highlights overlaps and differences, and the couple picks or writes a plan. Options and a suggestion are offered here too (both taps, no fair step), built from where the ideas meet, never from the private lists.
 
 **Always visible in the room:** Pause (shared cool-down overlay; hidden once a partner has left), Leave (ends the session for both, T3), 🔒 "Only you two", Help, and the partner's presence dot.
 
@@ -294,6 +294,7 @@ sessions: { _id, coupleId, topicType: "disagreement"|"decision"|"plan"|"checkin"
                              surveyAt?,                     // answered or skipped the micro-survey (M9)
                              // AI progress, no content (M6):
                              questionCount?, answeredCount?, summaryAt?, rewriting?,
+                             wantsMore?: boolean, moreCount?,  // the offer of more questions; follow-ups written
                              // safety (M8), never in the partner's view:
                              checkDueAt?, checkedUpTo?,     // entries waiting for entry_check / checked up to
                              heatAt? }],                    // high heat: suggest a pause to this partner only
@@ -314,7 +315,7 @@ sessions: { _id, coupleId, topicType: "disagreement"|"decision"|"plan"|"checkin"
 // PRIVATE (author-only) — §8
 privateEntries:   { _id, sessionId, authorId, kind: "side"|"clarify_answer"|"ideas"
                     |"clarify_questions"|"explain",           // the AI's questions to this author; an "Explain to the AI" correction
-                    text?, inputMode?, questions?, index?, reasons?, createdAt, purgeAfter }
+                    text?, inputMode?, questions?, more?, index?, reasons?, createdAt, purgeAfter }
 privateSummaries: { _id, sessionId, authorId, summary, keyFeelings[], keyNeeds[],
                     edited: boolean, rewriteCount, confirmedAt? }
 aboutMe:          { _id, userId, notes, updatedAt }     // one per user (M10); only for that user's own summaries (T4)
@@ -327,11 +328,11 @@ ideaOverlaps: { _id, sessionId, overlap: { title, overlaps[], differences: [{ id
 
 // SHARED (both partners, created only after gates pass)
 sharedViews:  { _id, sessionId, confirmedSummaries: {A, B, editedA, editedB},
-                agree[], differ[], misunderstandings[],   // in A's output language and tone
-                forB?: { agree[], differ[], misunderstandings[] },  // B's, when B's settings differ (DR8)
+                agree[], differ[], misunderstandings[],   // in English, A's tone
+                forB?: { agree[], differ[], misunderstandings[] },  // B's, when B's tone differs (DR9)
                 createdAt, purgeAfter }
 optionSets:   { _id, sessionId, options: [{title, why, asksOfA, asksOfB}], suggestion?: {suggestion, reasoning, caveats},
-                forB?, suggestionForB?, createdAt, purgeAfter }   // B's language/tone when it differs (DR8)
+                forB?, suggestionForB?, createdAt, purgeAfter }   // B's tone when it differs (DR9)
 plans:        { _id, sessionId, text, rev, updatedBy?: "A"|"B", tidied?, updatedAt, purgeAfter }
                 // an edit sends { text, rev, base }: if the partner saved meanwhile, edits to different
                 // parts are merged (lib/merge.ts, also live in the open editor); the same words → 409
@@ -344,7 +345,7 @@ surveys:      { _id, sessionId, coupleCode, role, skipped, answers?: { accurate,
 ```
 **`/state` returns a per-user view built by `lib/session/views.ts`, never raw documents** (§8.1). A `safety_stop` is sent to **both** partners as the state `"stopped"`; only the writer's view has `showHelp: true` (§8.7).
 
-**Ending a session (M9):** on `closed`, content is deleted unless both chose to save. A joint save keeps only `sharedViews` and `plans`, with `purgeAfter` removed; private entries, private summaries and options are always deleted. A `safety_stop` deletes all content at once. A paused session older than 24 h (the content TTL) is closed.
+**Ending a session (M9):** on `closed`, content is deleted unless both chose to save. A joint save keeps what both partners already saw: `sharedViews` (or `ideaOverlaps`), `optionSets` and `plans`, with `purgeAfter` removed (options since 2026-12-25). Private entries and private summaries are always deleted. A `safety_stop` deletes all content at once. A paused session older than 24 h (the content TTL) is closed.
 
 **Memory (T5, G12; M9):** the couple's most recent session that **both** chose to remember is background for the next sessions' shared steps (`shared_view`, `options`, `recommend`): its two confirmed summaries and the plan, in a `<remembered>` tag. It is never used for a partner's own summary. It stops as soon as either partner taps Forget this or deletes it. Both partners see a note saying the AI can use it, with a link to see or forget it. Each use is logged as `memory_used` (step only).
 
@@ -384,9 +385,9 @@ surveys:      { _id, sessionId, coupleCode, role, skipped, answers?: { accurate,
 - **Per-minute pacing:** a DB queue keeps calls at `LLM_OPENROUTER_RPM` per minute or fewer per model (default 20); extra calls wait for a slot (up to 45 s) rather than fail.
 - On HTTP 429 or 5xx: retry at 2 s, 5 s and 10 s (respect `Retry-After` if present), then use `OPENROUTER_FALLBACK_MODEL`, then go to the **limit-hit behaviour** in §9.3.
 - Log the step, model, latency, tokens, retries, fallback and the **raw error body**. **Never log prompt or response text.**
-- Send each step only what it needs. **Budget: 11 or fewer calls per disagreement session.** Ways to save calls:
-  - Run `heat_check` and `safety_check` as **one combined call** per entry (`{ heat, flag, confidence }`). (M8: one call per side, one for each partner's clarify answers together, one per "Explain to the AI". Own edits and plan edits get the local keyword screen only.)
-  - `clarify` may return "no questions needed" and skip the step.
+- Send each step only what it needs. **Budget: 11 or fewer calls per disagreement session, or 15 when both ask for more questions** (+2 `clarify_more`, +2 `entry_check`). Ways to save calls:
+  - Run `heat_check` and `safety_check` as **one combined call** per entry (`{ heat, flag, confidence }`). (M8: one call per side, one for each partner's clarify answers together (per round), one per "Explain to the AI". Own edits and plan edits get the local keyword screen only.)
+  - `clarify` may return "no questions needed"; the couple is still offered more questions.
   - Don't call the AI for status changes, presence or UI text.
 
 ### 9.3 If we hit the limit: what the app does
@@ -411,7 +412,8 @@ surveys:      { _id, sessionId, coupleCode, role, skipped, answers?: { accurate,
 **Shared system rules (prepended to every prompt):**
 - You are a neutral facilitator for a couple. You never decide who is right or take sides.
 - Be culturally aware (Bangladeshi family norms, religion, gender). Don't moralise.
-- Reply in **each partner's chosen output language and script**. Banglish may stay Banglish. Don't formalise unless Bangla script was chosen.
+- Private replies (`put_into_words`, `clarify`, `clarify_more`): in the language that partner wrote in (English, Bangla script or Banglish), detected by `lib/llm/language.ts`, not by the model. A fixed language in Settings wins.
+- Everything that becomes shared (`summarize_own`, `rewrite_own`, `shared_view`, `options`, `recommend`, `plan_overlap`): always English. `plan_tidy` keeps the plan's own language.
 - Never quote or reveal one partner's private words, edits or About-me notes to the other.
 - If unsure, say so and ask. Keep it short (phone screens). Use the tone from the setting (Friend or Advisor).
 
@@ -420,10 +422,11 @@ surveys:      { _id, sessionId, coupleCode, role, skipped, answers?: { accurate,
 | `note_draft` | topic, the starter's rough note | `{ text }` (the starter edits it) |
 | `put_into_words` | own draft | `{ rewritten }` |
 | `clarify` | one side plus topic | `{ questions: [{ text, replies[0..3] }] (0..2) }`: an empty list = no questions needed (§9.2); `replies` are the quick-reply pills of screen 09 |
+| `clarify_more` | the same side again, plus all of this partner's earlier questions and answers (never the other partner's) | `{ questions: [{ text, replies[0..3] }] (0..3) }`; only when both asked for more |
 | `summarize_own` | one side, answers, About-me | `{ summary, keyFeelings[], keyNeeds[] }`: `summary` is in the **first person** ("I want…") so that what the partner sees after confirmation is exactly what the author confirmed |
 | `rewrite_own` | summary plus "explain to AI" text | same as above |
-| `shared_view` | **both confirmed summaries only** | `{ forA: { agree[], differ[], misunderstandings[] }, forB? }`: `forB` only when B's language or tone differs (one call either way) |
-| `options` | shared view | `{ forA: { options: [{title, why, asksOfA, asksOfB}] (2–3, unranked) }, forB? }` |
+| `shared_view` | **both confirmed summaries only** | `{ forA: { agree[], differ[], misunderstandings[] }, forB? }`: `forB` only when B's tone differs (one call either way) |
+| `options` | shared view (plan mode: where the ideas meet) | `{ forA: { options: [{title, why, asksOfA, asksOfB}] (2–3, unranked) }, forB? }` |
 | `recommend` | shared view plus options | `{ forA: { suggestion, reasoning, caveats }, forB? }` |
 | `plan_tidy` | the couple's plan | `{ tidied }` |
 | `plan_overlap` | both idea lists | `{ forA: { title, overlaps[], differences: [{ idea, from: "A"\|"B" }], suggestedPlan }, forB? }`: paraphrased, never copied (§8.2 check applies) |
@@ -475,14 +478,16 @@ Review by hand that the meaning is preserved, the script is mirrored and there's
 5. The app worked reliably.
 6. (optional) Anything that felt off?
 
+All five ratings are required to submit; there is **no Skip button** (removed 2026-12-24 at the team's request). Stored in `surveys` with no TTL: `{ sessionId, coupleCode, role, answers: { accurate, fair, understood, easy, reliable }, comment?, at }`; no userId, never shown to the partner. Download with `GET /api/admin/export?table=surveys` (CSV: at, coupleCode, role, sessionId, skipped, the five ratings, comment).
+
 **End of week (outside the app):** SUS plus a short interview on reasons to continue or stop.
 
 **Event names (M11):**
 - **Account:** `login`, `login_failed {reason}`, `consent_given`, `logout`
 - **Waiting room:** `session_started {topic, note}`, `joined {msToJoin}`, `session_cancelled {reason, msWaited}`, and `transition {from, to}` for every state change
-- **Steps:** `check_in {cooldown}` (never the rating), `side_submitted {inputMode, kind}`, `put_into_words`, `clarify_answer {index, skipped}`, `summary_accept` / `summary_edit` / `summary_explain {reasons}` / `summary_reopen`, `something_missing`, `fair`, `want_options {taps}`, `want_suggestion {taps}`
+- **Steps:** `check_in {cooldown}` (never the rating), `side_submitted {inputMode, kind}`, `put_into_words`, `clarify_answer {index, skipped}`, `more_questions {yes}`, `summary_accept` / `summary_edit` / `summary_explain {reasons}` / `summary_reopen`, `something_missing`, `fair`, `want_options {taps}`, `want_suggestion {taps}`
 - **Plan:** `choice {kind}`, `plan_edit {tidied, merged}`, `plan_clash`, `plan_agree`
-- **Pauses:** `pause {kind, during}`, `leave`, `ready`, `resume {to, after, pausedMs}`
+- **Pauses:** `pause {kind, during}`, `leave {during, keep}`, `ready`, `resume {to, after, pausedMs, auto}` (auto = the timer ended it)
 - **Calm and safety:** `heat_suggested` / `heat_accepted` / `heat_dismissed`, `safety_stop {source}`
 - **Wrap-up and memory:** `save_choice`, `delete_me`, `delete_both`, `forget`, `finish`, `session_closed {saved}`, `survey_submitted` / `survey_skipped`, `memory_used`, `settings_changed {field, value}`
 - **AI:** `llm_call`, `llm_429`, `llm_fallback`, `llm_budget_skip`, `llm_unavailable`
@@ -595,7 +600,7 @@ Review by hand that the meaning is preserved, the script is mirrored and there's
 - [x] A forced 429 shows the "short break" message, keeps all input, and recovers via retry or fallback. *(M5, `core.test.ts`.)*
 - [x] When `LLM_OPENROUTER_DAILY_BUDGET` is reached, calls skip to the fallback; when both models are spent, Home shows the "resting" message and Start is disabled. *(M5 + M8: `llm.test.ts`, `safety.test.ts`; the start route also refuses with 503.)*
 - [x] If the AI is unavailable, the local safety keyword screen still triggers `safety_stop` on a test phrase. *(M8, `safety.test.ts`.)*
-- [ ] A full real session uses **11 or fewer** AI calls (checked in `llmUsage`). *(In mock mode a full session with options and a suggestion makes exactly 11 calls (M9, `wrapup.test.ts`). Still to confirm with real calls.)*
+- [ ] A full real session uses **11 or fewer** AI calls (15 with more questions) (checked in `llmUsage`). *(In mock mode a full session with options and a suggestion makes exactly 11 calls (M9, `wrapup.test.ts`). Still to confirm with real calls.)*
 - [ ] Works on a slow 3G throttle; polling resumes after a network drop.
 - [ ] At least 3 meaningful tasks are demoable end to end (§1).
 

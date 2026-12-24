@@ -9,7 +9,7 @@ import { TextArea } from "@/components/ui/TextArea";
 import { merge3, shiftCaret } from "@/lib/merge";
 import { PLAN_MAX } from "@/lib/session/machine";
 import type { SessionView } from "@/lib/session/views";
-import { ChoiceNote, StatusCard, type Act } from "./CoreBits";
+import { AskForOptions, ChoiceNote, StatusCard, type Act } from "./CoreBits";
 
 const SAVE_AFTER_MS = 500;
 
@@ -180,6 +180,8 @@ export function Planning({ view, act }: { view: SessionView; act: Act }) {
           The assistant needs a short break. Your plan is saved; try tidying again in a minute.
         </Note>
       )}
+
+      <AskForOptions view={view} act={act} note="Your plan stays as it is. You come back to it after the options." />
 
       <StatusCard
         view={view}

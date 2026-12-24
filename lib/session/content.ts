@@ -19,7 +19,7 @@ export type Question = { text: string; replies: string[] };
 type EntryBody =
   | { kind: "side"; text: string; inputMode: "typed" | "voice" }
   | { kind: "ideas"; text: string; inputMode: "typed" | "voice" }
-  | { kind: "clarify_questions"; questions: Question[] }
+  | { kind: "clarify_questions"; questions: Question[]; more?: true } // more = the follow-up round
   | { kind: "clarify_answer"; index: number; text: string | null }
   | { kind: "explain"; text: string; reasons: string[] };
 type EntryDoc = { sessionId: ObjectId; authorId: ObjectId; createdAt: Date; purgeAfter: Date } & EntryBody;
@@ -95,8 +95,11 @@ export async function mySide(sessionId: ObjectId, authorId: ObjectId): Promise<s
   return (await myEntries(sessionId, authorId, "side")).at(-1)?.text ?? null;
 }
 
+/** The AI's questions to this author: the first round, then the follow-ups. The latest entry
+ *  of each round counts, so a retried AI job can't add a round twice. */
 export async function myQuestions(sessionId: ObjectId, authorId: ObjectId): Promise<Question[]> {
-  return (await myEntries(sessionId, authorId, "clarify_questions")).at(-1)?.questions ?? [];
+  const rounds = await myEntries(sessionId, authorId, "clarify_questions");
+  return [rounds.findLast((r) => !r.more), rounds.findLast((r) => r.more)].flatMap((r) => r?.questions ?? []);
 }
 
 /** Every private text this author wrote in the session (for the §8.2 overlap check). */
@@ -295,28 +298,29 @@ export async function uncheckedTexts(sessionId: ObjectId, authorId: ObjectId, af
 
 // ---------- Ending a session (M9, §8.3, §8.4) ----------
 
-/** Deletes the session's content. With `keepShared` (both chose to save), the shared
- *  view (both confirmed summaries) and the plan stay, without purgeAfter; private
- *  entries, private summaries and options always go. */
+/** Deletes the session's content. With `keepShared` (both chose to save), everything both
+ *  partners saw together stays, without purgeAfter: the shared view (both confirmed summaries),
+ *  the options and suggestion, and the plan. Private entries and private summaries always go. */
 export async function purgeSession(sessionId: ObjectId, keepShared = false) {
   await Promise.all([
     (await entries()).deleteMany({ sessionId }),
     (await summaries()).deleteMany({ sessionId }),
-    (await optionSets()).deleteMany({ sessionId }),
   ]);
   if (keepShared) {
     await (await shared()).updateMany({ sessionId }, { $unset: { purgeAfter: "" } });
     await (await overlaps()).updateMany({ sessionId }, { $unset: { purgeAfter: "" } });
+    await (await optionSets()).updateMany({ sessionId }, { $unset: { purgeAfter: "" } });
     await (await plans()).updateMany({ sessionId }, { $unset: { purgeAfter: "" } });
   } else {
     await deleteSharedContent(sessionId);
   }
 }
 
-/** The shared view (or, in plan-together mode, where the ideas meet) and the plan. */
+/** The shared view (or, in plan-together mode, where the ideas meet), the options and the plan. */
 export async function deleteSharedContent(sessionId: ObjectId) {
   await (await shared()).deleteMany({ sessionId });
   await (await overlaps()).deleteMany({ sessionId });
+  await (await optionSets()).deleteMany({ sessionId });
   await (await plans()).deleteMany({ sessionId });
 }
 

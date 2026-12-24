@@ -161,7 +161,12 @@ export default function SessionRoom({
       <>
         <SessionShell
           step={view.step}
-          stepLabel={view.state === "planning" ? "Your plan" : view.state === "wrap_up" ? "Wrap-up" : undefined}
+          stepLabel={
+            view.state === "planning" ? "Your plan"
+            : view.state === "wrap_up" ? "Wrap-up"
+            : view.state === "options_shown" || view.state === "recommendation_shown" ? "Options"
+            : undefined
+          }
           steps={view.topicType === "plan" ? PLAN_STEPS : undefined}
           partner={{ label: p.label, online: here, status: here ? "online" : "offline" }}
           onHelp={() => setSheet("help")}
@@ -206,7 +211,11 @@ export default function SessionRoom({
       <WebHeader>
         {view.state === "closed" ? <Chip tone="Neutral" dot={false}>Session ended</Chip> : <Chip tone={userChip.tone}>{userChip.label}</Chip>}
       </WebHeader>
-      <main className="mx-auto flex w-full max-w-[480px] flex-1 flex-col lg:max-w-[520px] lg:py-10">
+      <main
+        className={`mx-auto flex w-full max-w-[480px] flex-1 flex-col lg:py-10 ${
+          view.saved && !view.me.deletedForMe ? "lg:max-w-[880px]" : "lg:max-w-[520px]"
+        }`}
+      >
         {slow && <div className="px-4 pt-3 lg:px-0">{slow}</div>}
         <Body view={view} onChange={setView} act={act} />
       </main>
@@ -280,7 +289,7 @@ function RightRail({ view }: { view: SessionView }) {
   } : {
     check_in: <>Your check-in answer is private. {p.label} only sees that you&apos;re done.</>,
     telling: "Only you can see this. Your partner can't.",
-    clarifying: <>Your answers are private. {p.label} only sees that you&apos;re done.</>,
+    clarifying: <>Your answers are private. {p.label} only sees that you&apos;re done, and if you ask for more questions.</>,
     reviewing_own: <>Only you see your summary until you confirm it. Corrections stay private.</>,
     shared_review: <>An &ldquo;edited&rdquo; marker shows that a summary was corrected, never what was changed.</>,
     wrap_up: <>{p.label} is told what you choose to keep or delete, never what you wrote.</>,

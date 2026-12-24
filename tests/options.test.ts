@@ -42,6 +42,7 @@ async function toShared(fair = true) {
   for (const d of [A, B]) await act(d, { type: "submit_side", text: "my side" });
   await until(A, (v) => v.state === "clarifying", "clarifying");
   for (const d of [A, B]) await act(d, { type: "answer", index: 0, text: null });
+  await act(A, { type: "more_questions", yes: false });
   await until(A, (v) => v.me.summary, "A summary");
   await until(B, (v) => v.me.summary, "B summary");
   for (const d of [A, B]) await act(d, { type: "accept" });

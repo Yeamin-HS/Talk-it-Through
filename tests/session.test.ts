@@ -177,6 +177,27 @@ test("resume needs both present: a ready partner who went away blocks it", async
   assert.equal((await view(A)).state, "check_in");
 });
 
+test("the 2-minute timer ends the pause for both, without I'm ready", async () => {
+  await act(A, { type: "check_in", rating: 2 });
+  await act(B, { type: "check_in", rating: 2 }); // → telling
+  await act(A, { type: "pause" });
+  const pausedFor = (ms: number) =>
+    sessions().updateOne({ _id: new ObjectId(id) }, { $set: { "pause.at": new Date(Date.now() - ms) } });
+  await pausedFor(100_000);
+  await beat(A);
+  await beat(B);
+  assert.equal((await view(A)).state, "paused", "not before the timer ends");
+
+  await setSeen("c994-b", 30_000);
+  await pausedFor(121_000);
+  assert.equal((await view(A)).state, "paused", "B is away: wait for them");
+  await beat(B);
+  const [a, b] = [await view(A), await view(B)];
+  assert.deepEqual([a.state, b.state, a.pause], ["telling", "telling", null]);
+  const ev = await db.collection("events").findOne({ sessionId: new ObjectId(id), event: "resume" });
+  assert.deepEqual([ev?.meta.to, ev?.meta.auto], ["telling", true]);
+});
+
 test("actions are refused in the wrong state", async () => {
   assert.equal((await act(A, { type: "ready" })).status, 409, "ready when not paused");
   assert.equal((await act(A, { type: "cancel" })).status, 409, "cancel after start");

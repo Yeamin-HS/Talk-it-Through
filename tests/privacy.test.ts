@@ -80,7 +80,7 @@ async function bothWays(step: string, extraForB: string[] = []) {
 async function plant(who: "A" | "B", field: "question" | "draft") {
   const user = await db.collection("users").findOne({ username: `c991-${who.toLowerCase()}` });
   if (field === "question") {
-    await db.collection("privateEntries").updateOne(
+    await db.collection("privateEntries").updateMany(
       { sessionId: sid(), authorId: user!._id, kind: "clarify_questions" },
       { $set: { "questions.0.text": `Did you mean ${PRIV[who].question}?` } },
     );
@@ -118,6 +118,16 @@ test("no private words reach the partner at any step (§8.1)", async () => {
   await act(A, { type: "answer", index: 0, text: `Mostly ${PRIV.A.answer}.` });
   await bothWays("clarifying (A answered)");
   await act(B, { type: "answer", index: 0, text: `Both, ${PRIV.B.answer}.` });
+
+  // Both ask for more: the follow-up questions and answers are just as private.
+  for (const d of [A, B]) await act(d, { type: "more_questions", yes: true });
+  for (const d of [A, B]) await waitFor(() => view(d), (v) => v.me.questions?.length === 4, "follow-up questions");
+  await plant("A", "question");
+  await plant("B", "question");
+  await bothWays("clarifying (follow-ups)");
+  for (const i of [1, 2, 3]) for (const [d, who] of [[A, "A"], [B, "B"]] as const) {
+    await act(d, { type: "answer", index: i, text: `More ${PRIV[who].answer}.` });
+  }
 
   // reviewing_own: drafts, corrections and edits are private.
   await waitFor(() => view(A), (v) => v.me.summary && v.state === "reviewing_own", "A summary");
@@ -181,17 +191,21 @@ test("content documents are purgeable and logs hold no content (§8.3, §9.2)", 
   for (const m of [...Object.values(PRIV.A), ...Object.values(PRIV.B)]) assert.ok(!session.includes(m), "session doc has no content");
 });
 
-test("a saved session keeps only the shared summaries and plan; private words are gone (§8.3, DR6)", async () => {
+test("a saved session keeps only what both saw; private words are gone (§8.3, DR6)", async () => {
   await act(A, { type: "save_choice", choice: "save" });
   for (const d of [A, B]) await act(d, { type: "finish" });
   const b = await waitFor(() => view(B), (v) => v.state === "closed", "closed");
   assert.ok(b.saved && b.shared.A.text.includes(A_CONFIRMED), "the confirmed (shared) summary is what's kept");
-  for (const c of ["privateEntries", "privateSummaries", "optionSets"]) {
+  for (const c of ["privateEntries", "privateSummaries"]) {
     assert.equal(await db.collection(c).countDocuments({ sessionId: sid() }), 0, `${c} deleted`);
   }
   const comment = tag("asurveyzq");
   await act(A, { type: "survey", answers: [5, 4, 3, 2, 1], comment });
   await bothWays("closed and saved", [comment, '"accurate"']);
-  const kept = JSON.stringify(await db.collection("sharedViews").find({ sessionId: sid() }).toArray());
+  assert.ok(b.options.list.length, "the options both asked for are kept too");
+  const kept = JSON.stringify([
+    ...(await db.collection("sharedViews").find({ sessionId: sid() }).toArray()),
+    ...(await db.collection("optionSets").find({ sessionId: sid() }).toArray()),
+  ]);
   for (const m of [...Object.values(PRIV.A), ...Object.values(PRIV.B)]) assert.ok(!kept.includes(m), "no private words kept");
 });

@@ -40,7 +40,7 @@ The study will use `C01` onwards, so pilot data stays separate. `C90` is the tea
 - [ ] Check that the model in `OPENROUTER_MODEL` is still listed and has providers that support structured outputs.
 
 ### 1.4 Tests (on a developer laptop)
-- [ ] Start the dev server with `LLM_MOCK=true` in `.env.local`, then run `npm test`. Everything should pass.
+- [ ] Start the dev server with `LLM_MOCK=true` in `.env.local`, then run `npm test`. Everything should pass. 
   **Never run the tests with `LLM_MOCK=false`:** they would make real, paid AI calls.
 - [ ] `npm run typecheck` and `npm run build` pass.
 

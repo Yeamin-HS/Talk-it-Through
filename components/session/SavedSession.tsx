@@ -10,11 +10,109 @@ import { SummaryCard } from "@/components/ui/SummaryCard";
 import type { SessionView } from "@/lib/session/views";
 import { topicTitle } from "./topics";
 import type { Act } from "./CoreBits";
+import { OptionCard, SuggestionCard } from "./Options";
 
-// A session both partners chose to keep (M9, spec §7.3 wrap_up, §8.4, T5). Shows the
-// confirmed summaries and the plan. Either partner can "Forget this" (memory off) or
+// A session both partners chose to keep (M9, spec §7.3 wrap_up, §8.4, T5). Retells it in
+// four numbered parts, in the order it happened: each side, what they found together, the
+// options, and what they decided. Only what both already saw (§8.3). Either partner can "Forget this" (memory off) or
 // delete it for themselves; "Delete for both" needs both taps. Each is told of the
 // other's changes (G18). No Figma frame: built from the shared-review components.
+type Part = { id: string; title: string; about: string; body: React.ReactNode };
+
+function savedParts(view: SessionView): Part[] {
+  const { shared: sv, ideas, options, plan } = view;
+  const name = (role: "A" | "B") => (role === view.me.role ? view.me.label : view.partner.label);
+  const empty = (text: string) => <p className="rounded-2xl bg-surface-2 p-4 text-body text-ink-2">{text}</p>;
+  const parts: Part[] = [];
+
+  if (sv) {
+    parts.push({
+      id: "sides",
+      title: "How you each saw it",
+      about: "The summaries you each checked and confirmed.",
+      body: (
+        <div className="grid gap-4 lg:grid-cols-2">
+          {(["A", "B"] as const).map((role) => (
+            <SummaryCard key={role} owner={role} overline={`${sv[role].label.toUpperCase()} · CONFIRMED`} editedBy={sv[role].edited ? sv[role].label : undefined}>
+              {sv[role].text}
+            </SummaryCard>
+          ))}
+        </div>
+      ),
+    });
+    const found = sv.agree.length + sv.differ.length + sv.misunderstandings.length > 0;
+    parts.push({
+      id: "together",
+      title: "What you found together",
+      about: "Where you agree, where you differ, and what may have been misheard.",
+      body: found ? (
+        <div className="flex flex-col gap-4">
+          {sv.agree.length > 0 && <InsightBlock tone="agree" title="Where you agree" items={sv.agree} />}
+          {sv.differ.length > 0 && <InsightBlock tone="differ" title="Where you differ" items={sv.differ} />}
+          {sv.misunderstandings.length > 0 && (
+            <InsightBlock
+              tone="misunderstanding"
+              title={sv.misunderstandings.length > 1 ? "Possible misunderstandings" : "A possible misunderstanding"}
+              items={sv.misunderstandings}
+            />
+          )}
+        </div>
+      ) : (
+        empty("Nothing was listed here.")
+      ),
+    });
+  } else if (ideas) {
+    parts.push({
+      id: "together",
+      title: "Where your ideas met",
+      about: "What you both listed, what only one of you listed, and a starting point.",
+      body: (
+        <div className="flex flex-col gap-4">
+          {ideas.overlaps.length > 0 && <InsightBlock tone="agree" title="You both listed" items={ideas.overlaps} />}
+          {ideas.differences.length > 0 && (
+            <InsightBlock tone="differ" title="Only one of you listed" items={ideas.differences.map((d) => `${d.idea} (${d.label})`)} />
+          )}
+          <InsightBlock tone="misunderstanding" title="The facilitator's starting point" items={[ideas.suggestedPlan]} />
+        </div>
+      ),
+    });
+  }
+
+  parts.push({
+    id: "options",
+    title: "Options you looked at",
+    about: "Ideas from the facilitator, in no particular order. Never a verdict.",
+    body: options?.list.length ? (
+      <div className="flex flex-col gap-4">
+        <div className="grid gap-4 lg:grid-cols-2">
+          {options.list.map((o) => (
+            <OptionCard key={o.title} option={o} nameA={name("A")} nameB={name("B")} />
+          ))}
+        </div>
+        {options.suggestion && <SuggestionCard s={options.suggestion} />}
+      </div>
+    ) : (
+      empty(view.optionsReady ? "The options from this session weren't kept." : "You didn't ask for options in this session.")
+    ),
+  });
+
+  const agreed = view.me.planAgreed && view.partner.planAgreed;
+  parts.push({
+    id: "plan",
+    title: "What you decided",
+    about: "The plan in your own words.",
+    body: plan?.text.trim() ? (
+      <div className="flex flex-col gap-2 rounded-2xl border border-border bg-surface p-4">
+        <p className={`text-overline ${agreed ? "text-ok" : "text-ink-3"}`}>{agreed ? "YOUR PLAN · YOU BOTH AGREED" : "YOUR PLAN · NOT AGREED YET"}</p>
+        <p className="whitespace-pre-line text-body text-ink">{plan.text}</p>
+      </div>
+    ) : (
+      empty("You didn't write a plan this time. That's okay.")
+    ),
+  });
+  return parts;
+}
+
 export function SavedSession({ view, act }: { view: SessionView; act: Act }) {
   const p = view.partner;
   const saved = view.saved!;
@@ -29,12 +127,12 @@ export function SavedSession({ view, act }: { view: SessionView; act: Act }) {
   const date = view.closedAt
     ? new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Dhaka" }).format(new Date(view.closedAt))
     : "";
-  const sv = view.shared;
   const notices = [
     saved.forgotBy === "partner" && `${p.label} turned off “Remember for next time”. The save itself stays.`,
     p.deletedForMe && `${p.label} removed this from their list. It's deleted once you remove it too.`,
     p.deleteBoth && !view.me.deleteBoth && `${p.label} asked to delete this for both of you (1 of 2).`,
   ].filter(Boolean) as string[];
+  const parts = savedParts(view);
   const bothTaps = Number(view.me.deleteBoth) + Number(p.deleteBoth);
 
   return (
@@ -56,29 +154,27 @@ export function SavedSession({ view, act }: { view: SessionView; act: Act }) {
         ))}
       </div>
 
-      {sv && (
-        <>
-          {(["A", "B"] as const).map((role) => (
-            <SummaryCard key={role} owner={role} overline={`${sv[role].label.toUpperCase()} · CONFIRMED`} editedBy={sv[role].edited ? sv[role].label : undefined}>
-              {sv[role].text}
-            </SummaryCard>
-          ))}
-        </>
-      )}
-      {!sv && view.ideas && (
-        <>
-          {view.ideas.overlaps.length > 0 && <InsightBlock tone="agree" title="You both listed" items={view.ideas.overlaps} />}
-          {view.ideas.differences.length > 0 && (
-            <InsightBlock tone="differ" title="Only one of you listed" items={view.ideas.differences.map((d) => `${d.idea} (${d.label})`)} />
-          )}
-        </>
-      )}
-      {view.plan?.text && (
-        <section className="flex flex-col gap-2 rounded-2xl border border-border bg-surface p-4">
-          <p className="text-overline text-ok">YOUR PLAN</p>
-          <p className="whitespace-pre-line text-body text-ink">{view.plan.text}</p>
+      <nav aria-label="In this session" className="flex flex-wrap gap-2">
+        {parts.map((x, n) => (
+          <a key={x.id} href={`#${x.id}`} className="rounded-full border border-border bg-surface px-3.5 py-2 text-small font-semibold text-ink">
+            {n + 1}. {x.title}
+          </a>
+        ))}
+      </nav>
+      {parts.map((x, n) => (
+        <section key={x.id} id={x.id} aria-labelledby={`${x.id}-title`} className="flex scroll-mt-24 flex-col gap-4 border-t border-border pt-5">
+          <div className="flex items-start gap-3">
+            <span aria-hidden className="flex size-7 shrink-0 items-center justify-center rounded-full bg-a text-small text-white">
+              {n + 1}
+            </span>
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <h2 id={`${x.id}-title`} className="text-heading text-ink">{x.title}</h2>
+              <p className="text-small text-ink-2">{x.about}</p>
+            </div>
+          </div>
+          {x.body}
         </section>
-      )}
+      ))}
 
       {saved.remember && (
         <div className="flex flex-col gap-2">

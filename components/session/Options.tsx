@@ -66,8 +66,13 @@ export function Options({ view, act }: { view: SessionView; act: Act }) {
       )}
 
       <Button onClick={() => run({ type: "write_plan" })} disabled={busy}>
-        Write our own plan
+        {view.choice ? "Back to our plan" : "Write our own plan"}
       </Button>
+      {view.topicType === "plan" && !view.choice && (
+        <Button variant="secondary" onClick={() => run({ type: "use_suggested_plan" })} disabled={busy}>
+          Use the starting point as our plan
+        </Button>
+      )}
       <Button variant="ghost" onClick={() => run({ type: "take_it_from_here" })} disabled={busy}>
         We&apos;ll take it from here
       </Button>
@@ -75,7 +80,7 @@ export function Options({ view, act }: { view: SessionView; act: Act }) {
   );
 }
 
-function OptionCard({ option, nameA, nameB }: { option: OptionOut; nameA: string; nameB: string }) {
+export function OptionCard({ option, nameA, nameB }: { option: OptionOut; nameA: string; nameB: string }) {
   return (
     <article className="flex flex-col gap-3 rounded-2xl border border-border bg-surface p-4 lg:p-5">
       <h2 className="text-heading text-ink">{option.title}</h2>
@@ -96,7 +101,7 @@ function OptionCard({ option, nameA, nameB }: { option: OptionOut; nameA: string
 }
 
 /** The single suggestion (both asked, T2). No Figma frame: an AI-toned card. */
-function SuggestionCard({ s }: { s: SuggestionOut }) {
+export function SuggestionCard({ s }: { s: SuggestionOut }) {
   return (
     <section aria-label="Suggestion" className="flex flex-col gap-3 rounded-2xl bg-ai-soft p-4 lg:p-5">
       <p className="text-overline text-ai-ink">A SUGGESTION, IF IT HELPS</p>

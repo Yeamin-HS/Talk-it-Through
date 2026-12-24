@@ -1,12 +1,12 @@
 import { z } from "zod";
 import { LlmUnavailable, callLLM } from "@/lib/llm/provider";
 import { kickAi } from "@/lib/session/ai";
-import { ANSWER_MAX, EXPLAIN_REASONS, INPUT_MODES, PLAN_MAX, SAVE_CHOICES, SIDE_MAX, SUMMARY_MAX } from "@/lib/session/machine";
+import { ANSWER_MAX, EXPLAIN_REASONS, INPUT_MODES, PLAN_MAX, QUESTIONS_MAX, SAVE_CHOICES, SIDE_MAX, SUMMARY_MAX } from "@/lib/session/machine";
 import { readPlan } from "@/lib/session/content";
 import { loadSession, json } from "@/lib/session/route";
 import {
   acceptSummary, agreePlan, answerQuestion, cancel, checkIn, choose, deleteForBoth, deleteForMe, editPlan, editSummary,
-  explainSummary, finish, forget, heatDismiss, heatPause, leave, markFair, pause, ready, refresh, reopenSummary,
+  explainSummary, finish, forget, heatDismiss, heatPause, leave, markFair, moreQuestions, pause, ready, refresh, reopenSummary,
   answerSurvey, setSaveChoice, somethingMissing, SURVEY_COMMENT_MAX, submitSide, wantOptions, wantSuggestion, type ActionResult, type CancelResult,
   type SessionDoc,
 } from "@/lib/session/store";
@@ -23,12 +23,12 @@ export const dynamic = "force-dynamic";
 //   active:   pause | leave          paused: ready | leave
 //   telling:  put_into_words { text } (own draft only; answers { rewritten }) | submit_side { text, inputMode? }
 //             (plan-together mode: the same, for the idea list)
-//   clarifying: answer { index, text | null (skip) }
+//   clarifying: answer { index, text | null (skip) } | more_questions { yes } (after my own; yes needs both, T2)
 //   reviewing_own: accept | edit { text } | explain { text, reasons } | reopen
-//   shared_review: fair | missing | want_options (both, T2)
+//   shared_review: fair | missing | want_options (both, T2; also while planning, until the options exist)
 //   options_shown: want_suggestion (both, T2)
 //   shared_review (both fair) / options / suggestion: write_plan | take_it_from_here (either, T3)
-//   shared_review, plan-together mode (either, T3): use_suggested_plan | write_plan
+//   shared_review / options, plan-together mode (either, T3): use_suggested_plan | write_plan
 //   planning: plan_edit { text, rev, base? } | plan_agree { rev } | plan_tidy { rev } | skip_plan
 //   active, after a high-heat entry (writer only): heat_pause | heat_dismiss
 //   wrap_up: save_choice { choice } | delete_me | delete_both | finish
@@ -40,12 +40,13 @@ const Body = z.discriminatedUnion("type", [
   z.object({ type: z.literal("not_now") }),
   z.object({ type: z.literal("check_in"), rating: z.number().int().min(1).max(5), cooldown: z.boolean().optional() }),
   z.object({ type: z.literal("pause") }),
-  z.object({ type: z.literal("leave"), keep: z.boolean().optional() }), // keep: "Keep the summary and plan"
+  z.object({ type: z.literal("leave"), keep: z.boolean().optional() }), // keep: "Keep what you worked out"
   z.object({ type: z.literal("ready") }),
   z.object({ type: z.literal("put_into_words"), text: text(SIDE_MAX) }),
   z.object({ type: z.literal("submit_side"), text: text(SIDE_MAX), inputMode: z.enum(INPUT_MODES).optional() }),
   z.object({ type: z.literal("use_suggested_plan") }),
-  z.object({ type: z.literal("answer"), index: z.number().int().min(0).max(1), text: text(ANSWER_MAX).nullable() }),
+  z.object({ type: z.literal("answer"), index: z.number().int().min(0).max(QUESTIONS_MAX - 1), text: text(ANSWER_MAX).nullable() }),
+  z.object({ type: z.literal("more_questions"), yes: z.boolean() }),
   z.object({ type: z.literal("accept") }),
   z.object({ type: z.literal("edit"), text: text(SUMMARY_MAX) }),
   z.object({ type: z.literal("explain"), text: text(ANSWER_MAX), reasons: z.array(z.enum(EXPLAIN_REASONS)).max(3) }),
@@ -120,6 +121,8 @@ function run(s: SessionDoc, user: UserDoc, a: Exclude<Action, { type: "put_into_
       return choose(s, id, "suggested");
     case "answer":
       return answerQuestion(s, id, a.index, a.text);
+    case "more_questions":
+      return moreQuestions(s, id, a.yes);
     case "accept":
       return acceptSummary(s, id);
     case "edit":

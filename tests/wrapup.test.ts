@@ -50,6 +50,7 @@ async function toWrapUp({ full = false } = {}) {
   await until(A, (v) => v.state === "clarifying", "clarifying");
   await act(A, { type: "answer", index: 0, text: "The last minute." });
   await act(B, { type: "answer", index: 0, text: "Both." });
+  await act(A, { type: "more_questions", yes: false });
   await until(A, (v) => v.me.summary, "A summary");
   await until(B, (v) => v.me.summary, "B summary");
   for (const d of [A, B]) await act(d, { type: "accept" });
@@ -105,8 +106,8 @@ test("save needs both: one choice alone keeps nothing, and the partner is told",
   assert.deepEqual(Object.values(await counts()), [0, 0, 0, 0, 0]);
 });
 
-test("both save: the summaries and plan are kept (no TTL), everything else goes; Delete for me ×2 removes it", async () => {
-  await toWrapUp();
+test("both save: all that both saw is kept (no TTL), private words go; Delete for me ×2 removes it", async () => {
+  await toWrapUp({ full: true });
   await act(A, { type: "save_choice", choice: "save" });
   await act(B, { type: "save_choice", choice: "save" });
   await act(A, { type: "finish" });
@@ -116,8 +117,9 @@ test("both save: the summaries and plan are kept (no TTL), everything else goes;
   assert.equal(b.plan.text, PLAN);
   assert.ok(b.shared.A.text && b.shared.B.text, "both confirmed summaries");
 
-  assert.deepEqual(await counts(), { privateEntries: 0, privateSummaries: 0, sharedViews: 1, optionSets: 0, plans: 1 });
-  for (const c of ["sharedViews", "plans"]) {
+  assert.deepEqual(await counts(), { privateEntries: 0, privateSummaries: 0, sharedViews: 1, optionSets: 1, plans: 1 });
+  assert.ok(b.shared.agree.length && b.options.list.length && b.options.suggestion, "shared view, options and suggestion");
+  for (const c of ["sharedViews", "optionSets", "plans"]) {
     assert.equal((await db.collection(c).findOne({ sessionId: sid() }))!.purgeAfter, undefined, `${c} kept: no TTL`);
   }
   assert.equal((await db.collection("events").findOne({ sessionId: sid(), event: "session_closed" }))!.meta.saved, "save");
@@ -126,7 +128,7 @@ test("both save: the summaries and plan are kept (no TTL), everything else goes;
 
   // Delete for me: gone from A's list; B keeps it and is told.
   let a = await actJson(A, { type: "delete_me" });
-  assert.deepEqual([a.me.deletedForMe, a.shared, a.plan], [true, null, null]);
+  assert.deepEqual([a.me.deletedForMe, a.shared, a.options, a.plan], [true, null, null, null]);
   assert.ok(!(await (await A.req("/home")).text()).includes(`/session/${id}`), "not on A's Home");
   b = await view(B);
   assert.deepEqual([b.partner.deletedForMe, !!b.shared], [true, true]);
