@@ -5,11 +5,12 @@
 // resume) are applied by refresh() on every read and after every action.
 import { MongoServerError, ObjectId } from "mongodb";
 import { getCollection } from "@/lib/db";
-import { getCoupleCode, type Role, type UserDoc } from "@/lib/auth";
+import { getCoupleCode, type CoupleDoc, type Role, type UserDoc } from "@/lib/auth";
 import { logEvent } from "@/lib/log/events";
 import { screenText } from "@/lib/safety/keywords";
 import { bothRememberPast } from "@/lib/settings";
 import { merge3 } from "@/lib/merge";
+import { MAX_SESSIONS, countedSessions } from "./limit";
 import {
   addEntry, deleteMine, deleteSharedContent, deleteSharedView, editSummaryText, purgeSession, readIdeaOverlap, readPlan,
   setSummaryConfirmed, startPlan, writePlan,
@@ -254,7 +255,14 @@ export async function findOpenSession(coupleId: ObjectId): Promise<SessionDoc | 
   return fresh.open ? fresh : null;
 }
 
-export type StartResult = { status: "ok"; session: SessionDoc } | { status: "exists"; session: SessionDoc };
+/** The couple has used all its sessions (§7.1). An open session is not affected. */
+export async function sessionLimitReached(coupleId: ObjectId): Promise<boolean> {
+  const couple = await (await getCollection<CoupleDoc>("couples")).findOne({ _id: coupleId });
+  const used = await (await sessions()).countDocuments(countedSessions(coupleId, couple?.sessionsCountFrom));
+  return used >= (couple?.sessionLimit ?? MAX_SESSIONS);
+}
+
+export type StartResult = { status: "ok" | "exists"; session: SessionDoc } | { status: "limit" };
 
 /** Starts a waiting session. Only one open session per couple (§7.1): a unique
  *  partial index on { coupleId } where open = true also stops races. */
@@ -266,6 +274,10 @@ export async function startSession(
 ): Promise<StartResult> {
   const existing = await findOpenSession(user.coupleId);
   if (existing) return { status: "exists", session: existing };
+  if (await sessionLimitReached(user.coupleId)) {
+    await logEvent("session_limit", { coupleId: user.coupleId, role: user.role });
+    return { status: "limit" };
+  }
 
   const now = new Date();
   const doc: SessionDoc = {

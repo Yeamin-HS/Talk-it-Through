@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/Button";
 import { OptionCard } from "@/components/ui/OptionCard";
 import { Note } from "@/components/ui/Note";
 import { TextArea } from "@/components/ui/TextArea";
+import { LimitSheet } from "@/components/session/SessionLimit";
 import { restingText } from "@/components/session/resting";
 import { TOPIC_OPTIONS } from "@/components/session/topics";
 import { NOTE_MAX, type TopicType } from "@/lib/session/machine";
@@ -13,15 +14,18 @@ import { NOTE_MAX, type TopicType } from "@/lib/session/machine";
 export default function NewSessionForm({
   partnerLabel,
   initialTopic,
+  limitReached,
 }: {
   partnerLabel: string;
   initialTopic: TopicType;
+  limitReached: boolean;
 }) {
   const router = useRouter();
   const [topic, setTopic] = useState<TopicType>(initialTopic);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [limited, setLimited] = useState(limitReached);
   const [resting, setResting] = useState<string | null>(null);
 
   async function onSubmit(e: React.FormEvent) {
@@ -37,6 +41,11 @@ export default function NewSessionForm({
       const data = await res.json().catch(() => ({}));
       // 409 = an open session already exists: go to it (§7.1).
       if ((res.ok || res.status === 409) && data.id) return router.push(`/session/${data.id}`);
+      if (data.error === "session_limit") {
+        setLimited(true);
+        setBusy(false);
+        return;
+      }
       if (res.status === 503 && data.until) {
         setResting(data.until);
         setBusy(false);
@@ -93,6 +102,8 @@ export default function NewSessionForm({
           <span lang="bn" className="block">কিছু একটা সমস্যা হয়েছে। আবার চেষ্টা করুন।</span>
         </p>
       )}
+
+      <LimitSheet open={limited} onClose={() => router.push("/home")} />
 
       <Button type="submit" disabled={busy}>
         {busy ? "Sending…" : `Invite ${partnerLabel}`}

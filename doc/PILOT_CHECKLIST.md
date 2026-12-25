@@ -112,6 +112,7 @@ Recruitment rule (spec §8.10): adults 18+ only, and couples reporting violence 
 | *"The assistant is resting"* on Home | The daily quota is used up. Move the session to after 2 pm. |
 | *"The assistant needs a short break"* | Nothing is lost. The app retries every minute for up to 10 minutes, then pauses the session; they can continue later from Home. Note the time. |
 | A session reaches the **safety stop** | The team's safety contact follows up with the couple as agreed in 1.1, gently and without asking what was written. The app doesn't tell the team (or the partner) why it stopped. |
+| "Your total session limit is over" (12 per couple) | `npm run sessions:limit -- --couple C01 --limit 15` raises it. Without options, the script lists every couple's count. |
 | Locked out or forgot password | `npm run seed:couples -- --reset <username>` (section 2). |
 | Logged out on one phone | Only one device per account is allowed: logging in on a second device signs out the first. Ask them to use one phone. |
 | Partner's screen keeps lagging | Note it. If it happens often, raise D6 (move from polling to SSE). |

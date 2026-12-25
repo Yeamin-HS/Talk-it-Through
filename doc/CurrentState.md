@@ -3,7 +3,7 @@
 > Quick snapshot of where the prototype is. Full spec: [Project-talk-it-through.md](Project-talk-it-through.md).
 > Update this file after every milestone (together with the Status tracker in the spec).
 
-**Last updated:** 2026-12-25
+**Last updated:** 2026-12-26
 
 ---
 
@@ -15,6 +15,9 @@
 - Still to do: error states on every screen, the 3G throttle test, and checking that polling resumes after a network drop.
 - Notifications are already Low by default, and the anti-dependency note is already shown (DR10).
 - Done (2026-12-23): **Leave now ends the session (T3 changed at the team's request).** Leave, in the session bar and on the Pause screen, ends the session for both, from any active or paused state. An optional **Keep the summary and plan** toggle is off by default and appears only once something shared exists. Without it, the session closes and all content is purged; the partner sees "X left the session". With it, the partner gets wrap-up with that note and the leaver's "save" choice, and it's kept only if they choose it too (§8.3). Wrap-up still closes itself after 10 minutes. Once a partner has left, Pause is hidden and refused, and "Delete for both" is hidden. `leave` event: `{ during, keep }`. Code: `lib/session/machine.ts` (→ closed / → wrap_up via `left`), `leave()` in `lib/session/store.ts`, `LeaveSheet`, `WrapUp`, `PauseScreen`. `machine.test.ts` 17/17, `session.test.ts` 12/12, `npm test` 118/118. Leave sheet, partner wrap-up and partner ended screen checked at 390 and 1280. **Note for the paper:** T3 now differs from the paper's "pause, not a hard end".
+- Done (2026-12-26): **At most 12 sessions in total per couple (team request, spec §7.1).** Only sessions both partners joined count. The server refuses the 13th (403 `session_limit`, logged), and the start buttons on Home open a pop-up with the team's words; opening `/session/new` directly shows it too. `npm run sessions:limit` lists the counts, raises one couple's limit (`--couple C01 --limit 15`) or resets the count (`--reset`). **All couples were reset to 0 on 2026-12-26**; no session or survey was deleted. The limit works on the live site only after a deploy.
+  - Code: `lib/session/limit.ts`, `sessionLimitReached()` in `store.ts`, `components/session/SessionLimit.tsx`, `scripts/session-limit.ts`; new fields `couples.sessionLimit` / `sessionsCountFrom`.
+  - Checked: a new test in `waiting.test.ts`, the other test files in mock mode, and the pop-up at 390 and 1280. **Design:** the pop-up has no Figma frame; it uses the shared `Sheet`.
 - Done (2026-12-25): **Study accounts and first-login setup (team request).**
   - **8 study couples, C01–C08**, seeded as `c1a`, `c1b` … `c8b`. Passwords are in `credentials/couples-2026-12-24.csv` (the file name uses the UTC date). **They work only on a version that has `/setup`, so deploy before handing them out.**
   - First login: given username and password → `/setup` (name and new password) → signed out → log in with the same username and the new password → consent → Home. Rules in spec §6.1.9; D3 and D4 are decided. Older accounts (C81–C83, C90, C901) are unaffected.

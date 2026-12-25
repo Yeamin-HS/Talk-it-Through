@@ -29,6 +29,8 @@ export interface CoupleDoc {
   createdAt: Date;
   studyStartAt?: Date;
   studyEndAt?: Date;
+  sessionLimit?: number; // total sessions; default MAX_SESSIONS (lib/session/limit.ts)
+  sessionsCountFrom?: Date; // last reset: only sessions started since then count
 }
 
 export interface UserDoc {

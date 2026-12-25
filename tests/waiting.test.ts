@@ -157,6 +157,37 @@ test("only one open session per couple", async () => {
   assert.equal(await db.collection("sessions").countDocuments({ coupleId: couple!._id, open: true }), 1);
 });
 
+test("12 sessions in total per couple: the 13th is refused; a reset starts again from 0", async () => {
+  const couple = await db.collection("couples").findOne({ code: "C995" });
+  const past = (n: number, extra: object) =>
+    db.collection("sessions").insertMany(Array.from({ length: n }, () => ({ coupleId: couple!._id, participants: [], createdAt: ago(60_000), ...extra })));
+  await past(11, { state: "closed", startedAt: ago(60_000) });
+  await past(3, { state: "cancelled" }); // invites nobody joined don't count
+
+  const twelfth = await start();
+  assert.equal(twelfth.res.status, 201, "the 12th is allowed");
+  await A.post(`/api/session/${twelfth.data.id}/heartbeat`);
+  assert.equal((await (await B.post(`/api/session/${twelfth.data.id}/join`)).json()).state, "check_in", "and runs normally");
+  await A.post(`/api/session/${twelfth.data.id}/action`, { type: "leave" });
+
+  for (const d of [A, B]) {
+    const { res, data } = await start(d);
+    assert.deepEqual([res.status, data], [403, { error: "session_limit" }]);
+  }
+  const theirs = await start(other);
+  assert.equal(theirs.res.status, 201, "another couple is not affected");
+  await other.post(`/api/session/${theirs.data.id}/action`, { type: "cancel" });
+
+  const couples = db.collection("couples");
+  await couples.updateOne({ _id: couple!._id }, { $set: { sessionLimit: 13 } });
+  const raised = await start();
+  assert.equal(raised.res.status, 201, "the research team raised the limit");
+  await A.post(`/api/session/${raised.data.id}/action`, { type: "cancel" });
+
+  await couples.updateOne({ _id: couple!._id }, { $set: { sessionsCountFrom: new Date() }, $unset: { sessionLimit: "" } });
+  assert.equal((await start()).res.status, 201, "after a reset");
+});
+
 test("another couple gets 404 on every C995 session URL and API", async () => {
   const { data } = await start();
   const id = data.id;

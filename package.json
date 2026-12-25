@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "db:indexes": "node --env-file=.env.local scripts/create-indexes.ts",
     "seed:couples": "node --env-file=.env.local scripts/seed-couples.ts",
+    "sessions:limit": "node --env-file=.env.local scripts/session-limit.ts",
     "test:auth": "node --env-file=.env.local --test tests/auth.test.ts",
     "test:waiting": "node --env-file=.env.local --test tests/waiting.test.ts",
     "test:machine": "node --test tests/machine.test.ts",

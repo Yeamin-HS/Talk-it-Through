@@ -220,7 +220,8 @@ design/screens/               # M01–M23.png (mobile), W01–W23.png (web), fou
 
 ### 6.4 Data model: auth collections
 ```ts
-couples:      { _id, code: "C01", createdAt, studyStartAt?, studyEndAt? }
+couples:      { _id, code: "C01", createdAt, studyStartAt?, studyEndAt?,
+                sessionLimit?, sessionsCountFrom? }   // §7.1: own limit (default 12), last reset of the count
 users:        { _id, username: "c1a", passwordHash, coupleId, role: "A"|"B",
                 displayLabel?: string,       // name chosen at first login, e.g. "Rafi"
                 settings: { outputLanguage: "mixed"|"english"|"bangla", tone: "friend"|"advisor",
@@ -251,6 +252,7 @@ Partner A taps "Start a session" → picks topic + writes a short note to B
 ```
 
 - **Only one open session per couple at a time.** If one is already `waiting` or active, "Start" becomes "Join the open session".
+- **At most 12 sessions in total per couple** (team request 2026-12-26; `MAX_SESSIONS` in `lib/session/limit.ts`). A session counts once both have joined (`startedAt`), however it ends; cancelled and timed-out invites don't count. After that the server refuses a new session (403 `session_limit`), and the start buttons open a pop-up: "Your total session limit is over. If you want to increase the limit, talk with the research team." An open session and saved sessions stay reachable. The research team shows, raises or resets the count with `npm run sessions:limit` (`--couple C01 --limit 15`, `--couple C01 --reset`, `--all --reset`). A reset only moves the date the count starts from; it deletes nothing.
 - **Not now:** B can decline gently. A sees "Your partner can't join right now. Try again later 🙂". The session moves to `cancelled` with no content stored.
 - **Waiting timeout:** after 30 minutes in `waiting`, the session is auto-cancelled and A sees a gentle note.
 - **Presence while waiting:** A's screen shows B's state: *not logged in*, *online but not joined*, *joined*. (Only presence, never what B is doing elsewhere.)
@@ -491,7 +493,7 @@ All five ratings are required to submit; there is **no Skip button** (removed 20
 
 **Event names (M11):**
 - **Account:** `login`, `login_failed {reason}`, `account_setup`, `consent_given`, `logout`
-- **Waiting room:** `session_started {topic, note}`, `joined {msToJoin}`, `session_cancelled {reason, msWaited}`, and `transition {from, to}` for every state change
+- **Waiting room:** `session_started {topic, note}`, `joined {msToJoin}`, `session_cancelled {reason, msWaited}`, `session_limit` (a start refused, §7.1), and `transition {from, to}` for every state change
 - **Steps:** `check_in {cooldown}` (never the rating), `side_submitted {inputMode, kind}`, `put_into_words`, `clarify_answer {index, skipped}`, `more_questions {yes}`, `summary_accept` / `summary_edit` / `summary_explain {reasons}` / `summary_reopen`, `something_missing`, `fair`, `want_options {taps}`, `want_suggestion {taps}`
 - **Plan:** `choice {kind}`, `plan_edit {tidied, merged}`, `plan_clash`, `plan_agree`
 - **Pauses:** `pause {kind, during}`, `leave {during, keep}`, `ready`, `resume {to, after, pausedMs, auto}` (auto = the timer ended it)
@@ -590,6 +592,7 @@ All five ratings are required to submit; there is **no Skip button** (removed 20
 - [x] The session doesn't start if B joined but went offline before A was present.
 - [x] Not now, Cancel and the 30-minute timeout each end in `cancelled` with no content stored.
 - [x] Only one open session per couple.
+- [x] At most 12 sessions per couple; the 13th is refused with the pop-up; a reset starts again from 0. *(`tests/waiting.test.ts`)*
 
 **Core (DR checks)**
 - [x] DR1: no AI output until both submit. *(M6, `tests/core.test.ts`: no AI call at all until both have shared.)*

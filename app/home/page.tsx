@@ -1,6 +1,6 @@
 import { requirePageUser, getCoupleCode, getPartner } from "@/lib/auth";
 import { Avatar } from "@/components/ui/Avatar";
-import { Button, ButtonLink } from "@/components/ui/Button";
+import { Button, ButtonLink, buttonClass } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Chip } from "@/components/ui/Chip";
 import { Icon, IconWell } from "@/components/ui/Icon";
@@ -8,9 +8,10 @@ import { IconLink } from "@/components/ui/IconButton";
 import { Note } from "@/components/ui/Note";
 import { WebHeader } from "@/components/ui/WebHeader";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
+import { LimitTrigger } from "@/components/session/SessionLimit";
 import { InviteCard } from "@/components/session/InviteCard";
 import { isOnline } from "@/lib/presence";
-import { findOpenSession, savedSessions } from "@/lib/session/store";
+import { findOpenSession, savedSessions, sessionLimitReached } from "@/lib/session/store";
 import { assistantResting } from "@/lib/llm/provider";
 import { restingText } from "@/components/session/resting";
 import { topicTitle } from "@/components/session/topics";
@@ -36,12 +37,13 @@ function greeting(): string {
 
 export default async function HomePage() {
   const user = await requirePageUser();
-  const [coupleCode, partner, open, resting, saved] = await Promise.all([
+  const [coupleCode, partner, open, resting, saved, limitReached] = await Promise.all([
     getCoupleCode(user.coupleId),
     getPartner(user),
     findOpenSession(user.coupleId),
     assistantResting(),
     savedSessions(user.coupleId, user._id),
+    sessionLimitReached(user.coupleId),
   ]);
   const view = open ? await buildView(open, user._id) : null;
   const partnerOnline = view ? view.partner.presence !== "offline" : partner ? await isOnline(partner.id) : false;
@@ -106,7 +108,9 @@ export default async function HomePage() {
         ? "Back to the wrap-up"
         : "Join the open session";
   // §9.3.5: no new session while both models' daily budgets are spent; an open one stays reachable.
-  const blocked = !view && resting;
+  // §7.1: all sessions used: the start buttons open a pop-up instead.
+  const limited = !view && limitReached;
+  const blocked = !view && !limited && resting;
   const rest = resting && restingText(resting);
   const smallCard = "flex flex-1 flex-col gap-2.5 rounded-2xl border border-border bg-surface p-4";
   const dhakaDate = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "Asia/Dhaka" });
@@ -140,7 +144,9 @@ export default async function HomePage() {
                 <span lang="bn" className="block">{rest.bn}</span>
               </Note>
             )}
-            {blocked ? (
+            {limited ? (
+              <LimitTrigger className={buttonClass()}>{startLabel}</LimitTrigger>
+            ) : blocked ? (
               <Button disabled>{startLabel}</Button>
             ) : (
               <ButtonLink href={view ? `/session/${view.id}` : "/session/new"}>{startLabel}</ButtonLink>
@@ -159,7 +165,11 @@ export default async function HomePage() {
                   <p className="text-small text-ink-2">{c.text}</p>
                 </>
               );
-              return blocked ? (
+              return limited ? (
+                <LimitTrigger key={c.topic} className={`${smallCard} text-left`}>
+                  {inner}
+                </LimitTrigger>
+              ) : blocked ? (
                 <div key={c.topic} aria-disabled className={`${smallCard} opacity-50`}>
                   {inner}
                 </div>

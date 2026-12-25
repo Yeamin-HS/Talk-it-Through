@@ -6,7 +6,7 @@ import { WebHeader } from "@/components/ui/WebHeader";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { MaskIcon } from "@/components/ui/Icon";
 import { TOPICS, type TopicType } from "@/lib/session/machine";
-import { findOpenSession } from "@/lib/session/store";
+import { findOpenSession, sessionLimitReached } from "@/lib/session/store";
 import NewSessionForm from "./NewSessionForm";
 
 export const dynamic = "force-dynamic";
@@ -24,6 +24,7 @@ export default async function NewSessionPage({
 
   const partner = await getPartner(user);
   if (!partner) redirect("/home");
+  const limited = await sessionLimitReached(user.coupleId);
   const { topic } = await searchParams;
   const initial = (TOPICS as readonly string[]).includes(String(topic)) ? (topic as TopicType) : "disagreement";
   const name = user.displayLabel ?? user.username;
@@ -42,7 +43,7 @@ export default async function NewSessionPage({
           <h1 className="min-w-0 flex-1 text-heading text-ink">New session</h1>
           <ThemeToggle />
         </div>
-        <NewSessionForm partnerLabel={partner.label} initialTopic={initial} />
+        <NewSessionForm partnerLabel={partner.label} initialTopic={initial} limitReached={limited} />
       </main>
     </>
   );

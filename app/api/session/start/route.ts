@@ -17,6 +17,7 @@ const Body = z.object({
 
 // POST /api/session/start { topicType, note? }
 // 201 { id } | 409 { error: "open_session", id } (one open session per couple, §7.1)
+// | 403 { error: "session_limit" } (the couple used all its sessions, §7.1)
 // | 503 { error: "resting", until } (both models' daily budgets are spent, §9.3.5)
 export async function POST(req: NextRequest) {
   const user = await requireUser();
@@ -35,6 +36,7 @@ export async function POST(req: NextRequest) {
   const resting = await assistantResting();
   if (resting) return json({ error: "resting", until: resting.toISOString() }, 503);
   const result = await startSession(user, partner, parsed.data.topicType, parsed.data.note);
+  if (result.status === "limit") return json({ error: "session_limit" }, 403);
   const id = result.session._id.toHexString();
   return result.status === "ok" ? json({ id }, 201) : json({ error: "open_session", id }, 409);
 }
