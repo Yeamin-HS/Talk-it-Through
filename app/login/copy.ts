@@ -30,6 +30,7 @@ export type LoginCopy = {
     hide: string;
     submit: string;
     busy: string;
+    forgot: string;
     firstTime: string;
     noSignup: string;
   };
@@ -61,14 +62,15 @@ export const COPY: Record<Lang, LoginCopy> = {
       body: "Log in with the username and password your research team gave you. Please use your own phone.",
       other: "রিসার্চ টিমের দেওয়া লগইন ব্যবহার করুন। নিজের ফোন ব্যবহার করুন।",
       otherLang: "bn",
-      username: "Username",
+      username: "Username or name",
       password: "Password",
       helper: "Passwords are case-sensitive.",
       show: "Show password",
       hide: "Hide password",
       submit: "Log in",
       busy: "Logging in…",
-      firstTime: "First time here? You will choose your name and your own password, then see a short privacy promise.",
+      forgot: "Forgot password?",
+      firstTime: "First time here? You will choose your name and your own password, then see a short privacy promise. After that, log in with your username or your name.",
       noSignup: "There's no sign-up. Your research team made this account, and only you and your partner are linked to it.",
     },
     how: {
@@ -120,14 +122,15 @@ export const COPY: Record<Lang, LoginCopy> = {
       body: "রিসার্চ টিমের দেওয়া ইউজারনেম ও পাসওয়ার্ড দিয়ে লগইন করুন। নিজের ফোন ব্যবহার করুন।",
       other: "Use the login your research team gave you. Please use your own phone.",
       otherLang: "en",
-      username: "ইউজারনেম",
+      username: "ইউজারনেম বা নাম",
       password: "পাসওয়ার্ড",
       helper: "পাসওয়ার্ডে বড় ও ছোট হাতের অক্ষর আলাদা ধরা হয়।",
       show: "পাসওয়ার্ড দেখান",
       hide: "পাসওয়ার্ড লুকান",
       submit: "লগইন করুন",
       busy: "লগইন হচ্ছে…",
-      firstTime: "প্রথমবার? আগে আপনার নাম ও নিজের পাসওয়ার্ড দেবেন, তারপর গোপনীয়তা নিয়ে একটি ছোট প্রতিশ্রুতি দেখবেন।",
+      forgot: "পাসওয়ার্ড ভুলে গেছেন?",
+      firstTime: "প্রথমবার? আগে আপনার নাম ও নিজের পাসওয়ার্ড দেবেন, তারপর গোপনীয়তা নিয়ে একটি ছোট প্রতিশ্রুতি দেখবেন। এরপর ইউজারনেম বা নিজের নাম দিয়ে লগইন করতে পারবেন।",
       noSignup: "এখানে নিজে অ্যাকাউন্ট খোলা যায় না। আপনার গবেষণা দল এই অ্যাকাউন্ট তৈরি করেছে, আর শুধু আপনি ও আপনার সঙ্গী এর সাথে যুক্ত।",
     },
     how: {

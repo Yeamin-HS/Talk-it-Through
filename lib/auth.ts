@@ -10,6 +10,7 @@ import { redirect } from "next/navigation";
 import { NextResponse } from "next/server";
 import { ObjectId } from "mongodb";
 import { getCollection } from "@/lib/db";
+import { USERNAME_RE, cleanName } from "@/lib/account";
 import { hashPassword, verifyPassword } from "@/lib/password";
 
 // ---------- Types (spec §6.4) ----------
@@ -37,6 +38,7 @@ export interface UserDoc {
   _id: ObjectId;
   username: string; // "c1a" (study), "c81-a" (pilot)
   passwordHash: string;
+  givenPasswordHash?: string; // the research team's password; only for /forgot (§6.1.10)
   coupleId: ObjectId;
   role: Role;
   displayLabel?: string;
@@ -58,7 +60,7 @@ interface AuthSessionDoc {
 
 interface LoginAttemptDoc {
   _id: ObjectId;
-  username: string;
+  username: string; // or "reset:<username>" (/forgot), or "name:<hmac>" (a name nobody has)
   failedCount: number;
   lockedUntil?: Date;
 }
@@ -75,7 +77,8 @@ export const SESSION_COOKIE = "tit_session";
 const SESSION_DAYS = 14; // covers the study week (spec §6.1.7)
 const MAX_FAILED = 5;
 const LOCK_MINUTES = 10;
-export const USERNAME_RE = /^c\d{1,3}-?[ab]$/; // c1a, or c81-a for older accounts
+/** Names are compared ignoring case. Must match the unique index in scripts/create-indexes.ts. */
+const NAME_COLLATION = { locale: "en", strength: 2 };
 
 // ---------- Tokens ----------
 
@@ -91,52 +94,70 @@ function hashToken(token: string): string {
 
 // ---------- Login ----------
 
+type CheckResult = "ok" | "invalid" | "locked";
+
 export type LoginResult =
   | { status: "ok"; token: string; user: UserDoc }
-  | { status: "invalid" }
-  | { status: "locked" };
+  | { status: "invalid" | "locked"; user: UserDoc | null }; // user: for the research log only
 
 let dummyHash: Promise<string> | undefined;
 
-/** Checks credentials with lockout. Unknown usernames are tracked the same
- *  way as real ones so responses don't reveal which accounts exist. */
+/** Checks a password with lockout: MAX_FAILED wrong tries on `key` lock it. Pass no hash
+ *  for an unknown account; it is tracked and timed the same way as a real one, so
+ *  responses don't reveal which accounts exist. */
+async function checkPassword(key: string, hash: string | undefined, password: string): Promise<CheckResult> {
+  const attempts = await getCollection<LoginAttemptDoc>("loginAttempts");
+  const now = new Date();
+  const existing = await attempts.findOne({ username: key });
+  if (existing?.lockedUntil && existing.lockedUntil > now) return "locked";
+
+  // Always run bcrypt so a missing user takes as long as a wrong password.
+  dummyHash ??= hashPassword(randomBytes(16).toString("hex"));
+  const ok = await verifyPassword(password, hash ?? (await dummyHash));
+  if (ok && hash) {
+    await attempts.deleteOne({ username: key });
+    return "ok";
+  }
+  const doc = await attempts.findOneAndUpdate(
+    { username: key },
+    { $inc: { failedCount: 1 }, $unset: { lockedUntil: "" } },
+    { upsert: true, returnDocument: "after" },
+  );
+  if (!doc || doc.failedCount < MAX_FAILED) return "invalid";
+  await attempts.updateOne(
+    { username: key },
+    { $set: { failedCount: 0, lockedUntil: new Date(now.getTime() + LOCK_MINUTES * 60_000) } },
+  );
+  return "locked";
+}
+
+/** Logs in with the given username or the name the person chose (§6.1.9). */
 export async function attemptLogin(
-  rawUsername: string,
+  login: string,
   password: string,
   userAgent: string,
   previousToken?: string,
 ): Promise<LoginResult> {
-  const username = rawUsername.trim().toLowerCase();
-  if (!USERNAME_RE.test(username)) return { status: "invalid" };
-
-  const attempts = await getCollection<LoginAttemptDoc>("loginAttempts");
-  const now = new Date();
-  const existing = await attempts.findOne({ username });
-  if (existing?.lockedUntil && existing.lockedUntil > now) return { status: "locked" };
-
+  const username = login.trim().toLowerCase();
   const users = await getCollection<UserDoc>("users");
-  const user = await users.findOne({ username });
-  // Always run bcrypt so a missing user takes as long as a wrong password.
-  dummyHash ??= hashPassword(randomBytes(16).toString("hex"));
-  const ok = await verifyPassword(password, user?.passwordHash ?? (await dummyHash));
-
-  if (!user || !ok) {
-    const doc = await attempts.findOneAndUpdate(
-      { username },
-      { $inc: { failedCount: 1 }, $unset: { lockedUntil: "" } },
-      { upsert: true, returnDocument: "after" },
-    );
-    if (doc && doc.failedCount >= MAX_FAILED) {
-      await attempts.updateOne(
-        { username },
-        { $set: { failedCount: 0, lockedUntil: new Date(now.getTime() + LOCK_MINUTES * 60_000) } },
-      );
-      return { status: "locked" };
-    }
-    return { status: "invalid" };
+  let user: UserDoc | null;
+  let key: string;
+  if (USERNAME_RE.test(username)) {
+    user = await users.findOne({ username });
+    key = username;
+  } else {
+    const name = cleanName(login);
+    if (!name) return { status: "invalid", user: null };
+    // Names are unique. If two accounts ever shared one, neither could use it to log in.
+    const found = await users.find({ displayLabel: name }).collation(NAME_COLLATION).limit(2).toArray();
+    user = found.length === 1 ? found[0] : null;
+    // Same counter as the username, so an account never gets twice the tries. Unknown
+    // names are kept only as an HMAC.
+    key = user?.username ?? `name:${hashToken(name.toLowerCase())}`;
   }
 
-  await attempts.deleteOne({ username });
+  const status = await checkPassword(key, user?.passwordHash, password);
+  if (status !== "ok" || !user) return { status: status === "locked" ? "locked" : "invalid", user };
   const token = await createAuthSession(user._id, userAgent, previousToken);
   return { status: "ok", token, user };
 }
@@ -172,18 +193,81 @@ export async function deleteAuthSession(token: string): Promise<void> {
   await sessions.deleteOne({ tokenHash: hashToken(token) });
 }
 
-/** First-login setup (§6.1.9): saves the name and the new password's hash on the same
- *  account, then signs it out everywhere. False if it was already done. */
-export async function finishSetup(user: UserDoc, name: string, password: string): Promise<boolean> {
-  const passwordHash = await hashPassword(password);
-  const r = await (await getCollection<UserDoc>("users")).updateOne(
-    // The old hash too: a researcher's --reset meanwhile must win.
-    { _id: user._id, mustSetup: true, passwordHash: user.passwordHash },
-    { $set: { displayLabel: name, passwordHash }, $unset: { mustSetup: "" } },
+async function signOutEverywhere(userId: ObjectId): Promise<void> {
+  await (await getCollection<AuthSessionDoc>("authSessions")).deleteMany({ userId });
+}
+
+/** Names are unique in the whole study, because people log in with them. */
+async function nameTaken(user: UserDoc, name: string): Promise<boolean> {
+  const users = await getCollection<UserDoc>("users");
+  const other = await users.findOne(
+    { displayLabel: name, _id: { $ne: user._id } },
+    { collation: NAME_COLLATION, projection: { _id: 1 } },
   );
-  if (!r.modifiedCount) return false;
-  await (await getCollection<AuthSessionDoc>("authSessions")).deleteMany({ userId: user._id });
-  return true;
+  return !!other;
+}
+
+/** Two people picking one name at the same moment: the unique index refuses the second. */
+const isDuplicate = (err: unknown) => (err as { code?: number } | null)?.code === 11000;
+
+/** First-login setup (§6.1.9): saves the name and the new password's hash on the same
+ *  account, keeps the given password's hash for /forgot, then signs out everywhere. */
+export async function finishSetup(user: UserDoc, name: string, password: string): Promise<"ok" | "done" | "name_taken"> {
+  if (await nameTaken(user, name)) return "name_taken";
+  const passwordHash = await hashPassword(password);
+  try {
+    const r = await (await getCollection<UserDoc>("users")).updateOne(
+      // The old hash too: a researcher's --reset meanwhile must win.
+      { _id: user._id, mustSetup: true, passwordHash: user.passwordHash },
+      { $set: { displayLabel: name, passwordHash, givenPasswordHash: user.passwordHash }, $unset: { mustSetup: "" } },
+    );
+    if (!r.modifiedCount) return "done";
+  } catch (err) {
+    if (isDuplicate(err)) return "name_taken";
+    throw err;
+  }
+  await signOutEverywhere(user._id);
+  return "ok";
+}
+
+/** Forgotten password (§6.1.10): the given username and given password allow a new password.
+ *  It has its own try counter, so someone just locked out of login can still use it. */
+export async function resetPassword(
+  rawUsername: string,
+  givenPassword: string,
+  password: string,
+): Promise<{ status: CheckResult | "setup"; user: UserDoc | null }> {
+  const username = rawUsername.trim().toLowerCase();
+  if (!USERNAME_RE.test(username)) return { status: "invalid", user: null };
+  const users = await getCollection<UserDoc>("users");
+  const user = await users.findOne({ username });
+  const givenHash = user?.mustSetup ? user.passwordHash : user?.givenPasswordHash;
+  const status = await checkPassword(`reset:${username}`, givenHash, givenPassword);
+  if (status !== "ok" || !user) return { status, user };
+  if (user.mustSetup) return { status: "setup", user }; // the given password still logs in
+
+  const r = await users.updateOne(
+    { _id: user._id, givenPasswordHash: givenHash },
+    { $set: { passwordHash: await hashPassword(password) } },
+  );
+  if (!r.matchedCount) return { status: "invalid", user }; // a --reset came in between
+  await signOutEverywhere(user._id);
+  await (await getCollection<LoginAttemptDoc>("loginAttempts")).deleteOne({ username });
+  return { status: "ok", user };
+}
+
+/** Settings → Change name (§6.1.11): needs the person's current password. */
+export async function changeName(user: UserDoc, name: string, password: string): Promise<CheckResult | "name_taken"> {
+  const status = await checkPassword(user.username, user.passwordHash, password);
+  if (status !== "ok") return status;
+  if (await nameTaken(user, name)) return "name_taken";
+  try {
+    await (await getCollection<UserDoc>("users")).updateOne({ _id: user._id }, { $set: { displayLabel: name } });
+  } catch (err) {
+    if (isDuplicate(err)) return "name_taken";
+    throw err;
+  }
+  return "ok";
 }
 
 export function sessionCookieOptions() {

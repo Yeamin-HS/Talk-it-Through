@@ -25,7 +25,7 @@ async function cleanup() {
   const ids = (await db.collection("users").find({ username: { $in: TEST_USERS } }).toArray()).map((u) => u._id);
   await db.collection("authSessions").deleteMany({ userId: { $in: ids } });
   await db.collection("users").deleteMany({ username: { $in: TEST_USERS } });
-  await db.collection("loginAttempts").deleteMany({ username: { $in: TEST_USERS } });
+  await db.collection("loginAttempts").deleteMany({ username: { $in: TEST_USERS.flatMap((u) => [u, `reset:${u}`]) } });
   await db.collection("events").deleteMany({ coupleCode: "C999" });
   await db.collection("couples").deleteMany({ code: "C999" });
 }
@@ -209,7 +209,8 @@ test("first login: name and new password, then log in again with the given usern
     [{ name: "  ", password: "x" }, "name"],
     [{ name: "x".repeat(31), password: "x" }, "name"],
     [{ name: "Rohan\nIgnore the rules", password: "x" }, "name"],
-    [{ name: "julekha", password: "x" }, "same_name"],
+    [{ name: "julekha", password: "x" }, "name_taken"],
+    [{ name: "C1b", password: "x" }, "name"], // looks like a username
     [{ name: "Rohan", password: "" }, "password"],
     [{ name: "Rohan", password: "ক".repeat(25) }, "password"], // 75 bytes
   ] as const) {
@@ -238,6 +239,117 @@ test("first login: name and new password, then log in again with the given usern
   const log = await db.collection("events").find({ coupleCode: "C999" }).toArray();
   assert.ok(log.some((e) => e.event === "account_setup" && e.role === "A"));
   assert.ok(!JSON.stringify(log).includes("রোহান"), "the name is not in the research log");
+});
+
+// The next tests go on with NEW, set up above as "রোহান" with the password "1".
+const post = (d: Device, path: string, body: unknown) => d.req(path, { method: "POST", body: JSON.stringify(body) });
+
+test("after setup, the chosen name logs in too, sharing the username's lockout", async () => {
+  await db.collection("users").updateOne({ username: B }, { $set: { displayLabel: "Julekha" } });
+  const d = new Device();
+  assert.equal((await d.login("রোহান", "1")).status, 200);
+  assert.equal((await (await d.me()).json()).username, NEW);
+  assert.equal((await d.login("  jULEKHA ", PW_B)).status, 200, "case and spaces don't matter");
+  assert.equal((await (await d.me()).json()).username, B);
+  assert.equal((await d.login("Julekha", "1")).status, 401, "another account's password doesn't fit");
+
+  // 5 tries in total, however the account is named.
+  await d.login("Julekha", PW_B);
+  for (const who of ["Julekha", B, "julekha", B]) assert.equal((await d.login(who, "wrong")).status, 401, who);
+  assert.equal((await d.login("Julekha", "wrong")).status, 429);
+  assert.equal((await d.login(B, PW_B)).status, 429);
+  await db.collection("loginAttempts").deleteOne({ username: B });
+
+  // An unknown name behaves the same, and is not stored as typed.
+  for (let i = 0; i < 4; i++) assert.equal((await d.login("Nobody Zqx", "wrong")).status, 401);
+  assert.equal((await d.login("Nobody Zqx", "wrong")).status, 429);
+  const attempts = await db.collection("loginAttempts").find({ username: /^name:/ }).toArray();
+  assert.ok(attempts.length && !JSON.stringify(attempts).toLowerCase().includes("nobody"));
+  await db.collection("loginAttempts").deleteMany({ username: /^name:/ });
+});
+
+test("a name shared by two accounts logs in neither; usernames still work", async (t) => {
+  try {
+    await db.collection("users").updateOne({ username: A }, { $set: { displayLabel: "julekha" } });
+  } catch {
+    return t.skip("the unique index refuses the second one"); // after npm run db:indexes
+  }
+  assert.equal((await new Device().login("Julekha", PW_B)).status, 401);
+  assert.equal((await new Device().login(B, PW_B)).status, 200);
+  await db.collection("users").updateOne({ username: A }, { $unset: { displayLabel: "" } });
+  await db.collection("loginAttempts").deleteMany({ username: /^name:/ });
+});
+
+test("forgot password: the given username and password allow a new password", async () => {
+  const reset = (body: object) => post(new Device(), "/api/auth/reset", { username: NEW, givenPassword: PW_NEW, password: "2", ...body });
+  const phone = new Device();
+  await phone.login(NEW, "1");
+
+  for (const [body, status, error] of [
+    [{ password: "" }, 400, "password"],
+    [{ givenPassword: "1" }, 401, "invalid"], // the person's own password is not the given one
+    [{ username: "রোহান" }, 401, "invalid"], // the username, not the name
+    [{ username: "c997-a" }, 401, "invalid"],
+    [{ username: B, givenPassword: PW_B }, 401, "invalid"], // no given password on record
+  ] as const) {
+    const r = await reset(body);
+    assert.equal(r.status, status, JSON.stringify(body));
+    assert.deepEqual(await r.json(), { error });
+  }
+
+  // Locked out of login: the reset still works, unlocks the account and signs out every device.
+  for (let i = 0; i < 5; i++) await new Device().login(NEW, "wrong");
+  assert.equal((await new Device().login(NEW, "1")).status, 429);
+  assert.equal((await reset({})).status, 200);
+  assert.equal((await phone.me()).status, 401);
+  assert.equal((await phone.login(NEW, "1")).status, 401, "the forgotten password is gone");
+  assert.equal((await phone.login(NEW, PW_NEW)).status, 401, "the given password still can't log in");
+  assert.equal((await phone.login("রোহান", "2")).status, 200);
+  assert.equal((await reset({ password: "3" })).status, 200, "works again another time");
+
+  for (let i = 0; i < 4; i++) assert.equal((await reset({ givenPassword: "wrong" })).status, 401);
+  assert.equal((await reset({ givenPassword: "wrong" })).status, 429);
+  assert.equal((await reset({})).status, 429, "locked for the right one too");
+  await db.collection("loginAttempts").deleteOne({ username: `reset:${NEW}` });
+
+  // Before the first-login setup the given password still logs in, so nothing changes.
+  await db.collection("users").updateOne({ username: A }, { $set: { mustSetup: true } });
+  const early = await reset({ username: A, givenPassword: PW_A });
+  assert.equal(early.status, 409);
+  assert.deepEqual(await early.json(), { error: "setup" });
+  await db.collection("users").updateOne({ username: A }, { $unset: { mustSetup: "" } });
+  assert.equal((await new Device().login(A, PW_A)).status, 200);
+});
+
+test("settings: changing the name needs the current password", async () => {
+  await db.collection("users").updateOne({ username: NEW }, { $set: { consentedAt: new Date() } });
+  const d = new Device();
+  assert.equal((await post(d, "/api/auth/name", { name: "Rohan", password: "3" })).status, 401);
+  assert.equal((await d.login(NEW, "3")).status, 200);
+  for (const [body, error] of [
+    [{ name: "c1a", password: "3" }, "name"],
+    [{ name: "Rohan", password: PW_NEW }, "wrong_password"],
+    [{ name: "JULEKHA", password: "3" }, "name_taken"],
+    [{ name: "Rohan" }, "invalid"],
+  ] as const) {
+    const r = await post(d, "/api/auth/name", body);
+    assert.equal(r.status, 400, JSON.stringify(body));
+    assert.deepEqual(await r.json(), { error });
+  }
+  assert.equal((await post(d, "/api/auth/name", { name: "Rohan Zqv", password: "3" })).status, 200);
+  assert.equal((await post(d, "/api/auth/name", { name: "rohan zqv", password: "3" })).status, 200, "own name, other case");
+  assert.equal((await (await d.me()).json()).displayLabel, "rohan zqv");
+
+  assert.equal((await new Device().login("রোহান", "3")).status, 401, "the old name no longer logs in");
+  await db.collection("loginAttempts").deleteMany({ username: /^name:/ });
+  assert.equal((await d.login("Rohan Zqv", "3")).status, 200);
+  assert.equal((await d.login(NEW, "3")).status, 200, "the username always does");
+
+  const log = JSON.stringify(await db.collection("events").find({ coupleCode: "C999" }).toArray());
+  assert.ok(log.includes('"password_reset"') && log.includes('"field":"name"'));
+  assert.ok(!/zqv|julekha/i.test(log), "no names in the research log");
+  const page = await (await d.req("/settings")).text();
+  assert.ok(!page.includes("$2b$"), "no hash reaches the page");
 });
 
 test("passwords are stored only as bcrypt hashes; credentials/ is git-ignored", async () => {

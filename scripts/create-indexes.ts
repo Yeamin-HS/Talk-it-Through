@@ -28,6 +28,15 @@ const INDEXES: Record<string, IndexDescription[]> = {
   users: [
     { key: { username: 1 }, unique: true },
     { key: { coupleId: 1 } },
+    // People can log in with their name (§6.1.9), so no two may match, ignoring case.
+    // Same collation as NAME_COLLATION in lib/auth.ts.
+    {
+      key: { displayLabel: 1 },
+      name: "one_account_per_name",
+      unique: true,
+      collation: { locale: "en", strength: 2 },
+      partialFilterExpression: { displayLabel: { $exists: true } },
+    },
   ],
   authSessions: [
     { key: { tokenHash: 1 }, unique: true },

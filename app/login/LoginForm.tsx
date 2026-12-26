@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
@@ -9,7 +10,7 @@ import { TextField } from "@/components/ui/TextField";
 import type { Lang, LoginCopy } from "./copy";
 
 const MESSAGES = {
-  invalid: ["Username or password is incorrect.", "ইউজারনেম বা পাসওয়ার্ড সঠিক নয়।"],
+  invalid: ["Username, name or password is incorrect.", "ইউজারনেম, নাম বা পাসওয়ার্ড সঠিক নয়।"],
   locked: [
     "Too many tries. Please wait 10 minutes and try again.",
     "অনেকবার ভুল হয়েছে। ১০ মিনিট পরে আবার চেষ্টা করুন।",
@@ -22,8 +23,8 @@ type ErrorKey = keyof typeof MESSAGES;
 const NOTICES = {
   replaced: ["You were signed in on another device.", "আপনি অন্য একটি ডিভাইসে সাইন ইন করেছেন।"],
   ready: [
-    "Saved. Now log in with the same username and your new password.",
-    "সংরক্ষণ হয়েছে। এখন একই ইউজারনেম ও আপনার নতুন পাসওয়ার্ড দিয়ে লগইন করুন।",
+    "Saved. Now log in with your username or name, and your new password.",
+    "সংরক্ষণ হয়েছে। এখন আপনার ইউজারনেম বা নাম, আর নতুন পাসওয়ার্ড দিয়ে লগইন করুন।",
   ],
 } as const;
 
@@ -71,6 +72,7 @@ export default function LoginForm({ notice, t, lang }: { notice: keyof typeof NO
       )}
 
       <TextField
+        id="login-username"
         label={t.username}
         value={username}
         onChange={(e) => setUsername(e.target.value)}
@@ -83,6 +85,7 @@ export default function LoginForm({ notice, t, lang }: { notice: keyof typeof NO
       />
 
       <TextField
+        id="login-password"
         label={t.password}
         helper={t.helper}
         type={show ? "text" : "password"}
@@ -116,6 +119,13 @@ export default function LoginForm({ notice, t, lang }: { notice: keyof typeof NO
       <Button type="submit" disabled={busy || !username || !password}>
         {busy ? t.busy : t.submit}
       </Button>
+
+      <Link
+        href="/forgot"
+        className="-my-2 inline-flex min-h-11 items-center self-center text-label text-ink underline underline-offset-4"
+      >
+        {t.forgot}
+      </Link>
 
       <p className="text-small text-ink-2">{t.firstTime}</p>
 

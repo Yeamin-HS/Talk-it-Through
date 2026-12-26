@@ -157,14 +157,15 @@ ADMIN_EXPORT_TOKEN=     # protects the researcher export route
 ### 5.3 Folder structure
 ```
 app/
-  login/                      # username + password only
+  login/                      # username (or chosen name) + password
+  forgot/                     # forgotten password (§6.1.10)
   setup/                      # first login: name + new password (§6.1.9)
   home/                       # start session / join waiting session / plan together / settings
   session/[id]/               # live room; renders by state (§7)
   settings/                   # output language, tone, About-me, notifications
   help/
   api/
-    auth/login, auth/logout, auth/me
+    auth/login, auth/logout, auth/me, auth/setup, auth/reset, auth/name
     session/start, session/[id]/join, /state, /heartbeat, /action
     presence                  # app-wide heartbeat from Home (online / open session)
     llm/[step]                # internal; called only by session actions
@@ -198,17 +199,20 @@ design/screens/               # M01–M23.png (mobile), W01–W23.png (web), fou
 3. A user can see and join **only sessions of their own couple**. Every API route calls `requireUser()` and checks `session.coupleId === user.coupleId`. A mismatch returns **404** (not 403), so session IDs aren't confirmed to exist.
 4. Each partner logs in **on their own device**. **One active device per account:** a new login revokes that account's older `authSessions`. The old device sees "You were signed in on another device."
 5. If a browser already holds partner A's cookie and someone logs in as B there, A's cookie is replaced. (Each phone holds one account.)
-6. **Login protection:** after 5 failed attempts on one username, lock it for 10 minutes (the `loginAttempts` collection). Show a neutral "Username or password is incorrect" message.
+6. **Login protection:** after 5 failed attempts on one username, lock it for 10 minutes (the `loginAttempts` collection). Show a neutral "Username, name or password is incorrect" message. The username and the chosen name share one count. Unknown names are counted under an HMAC, never as typed.
 7. Cookie settings: `httpOnly`, `secure`, `sameSite=lax`, 14-day expiry (covers the study week). Logout deletes the `authSessions` document.
 8. **First login:** show the consent screen (§8.10) and the privacy promise once per account. Record `consentedAt`.
-9. **First-login setup (2026-12-25, team decision), before consent.** New accounts carry `mustSetup`. After logging in with the given username and password, the person must choose a **name** (saved as `displayLabel`, shown in sessions instead of the username) and a **new password** at `/setup`. They are then signed out and log in again with the **same given username** and the new password. Until that is done the server refuses every other page and API route.
+9. **First-login setup (2026-12-25, team decision), before consent.** New accounts carry `mustSetup`. After logging in with the given username and password, the person must choose a **name** (saved as `displayLabel`, shown in sessions instead of the username) and a **new password** at `/setup`. They are then signed out and log in again with the **given username or the chosen name** (2026-12-26) and the new password. Until that is done the server refuses every other page and API route.
    - The username and couple code never change, so logs and exports stay traceable. The name is never in `events`, `surveys` or the export.
-   - Only the bcrypt hash of the new password is stored. The given password stops working.
+   - Only bcrypt hashes are stored. The given password no longer logs in; its hash is kept (`givenPasswordHash`) only for rule 10.
    - **No password strength rules**; the only limit is 72 bytes (bcrypt).
-   - Names: letters, digits, spaces and `. ' -`, up to 30 characters, and not the same as the partner's. The name is sent to the AI, and the page says so.
+   - Names: letters, digits, spaces and `. ' -`, up to 30 characters, not shaped like a username, and **unique in the whole study**, ignoring case: people log in with it, and with no password rules two people with the same name and password could otherwise open each other's sessions. The refusal says only that the name is in use. The name is sent to the AI, and the page says so.
+10. **Forgotten password (2026-12-26, team decision):** `/forgot`, linked from the login page. The **given username and given password** allow a new password. All devices are then signed out and any login lockout is cleared. It has its own 5-try lockout. An account that hasn't done rule 9 is told to log in with the given password. If the given password is lost too, use `--reset`.
+    - **Consequence:** whoever holds the given password (the partner's email, the researcher's CSV) can set a new password for that account. The owner would notice, because their devices are signed out and their password stops working.
+11. **Changing the name (2026-12-26, team decision):** Settings → Change name asks for the current password; wrong tries count towards the login lockout. The old name stops working for login; the username always works.
 
 ### 6.2 Login screen
-- Fields: **Username** (e.g. `c1a`) and **Password**. Show/hide toggle. Large tap targets.
+- Fields: **Username or name** (e.g. `c1a`, or the name chosen at setup) and **Password**. Show/hide toggle. A **Forgot password?** link (§6.1.10). Large tap targets.
 - Short text in English and Bangla: "Use the login your research team gave you. Please use your own phone."
 - After login, go to **Home**. If the partner is already waiting in a session, show a banner: **"Your partner is waiting for you. Join session →"**
 
@@ -216,14 +220,15 @@ design/screens/               # M01–M23.png (mobile), W01–W23.png (web), fou
 - Creates couples `C01…C07` with users `c1a`, `c1b`, and so on, each with `mustSetup` (§6.1.9).
 - Generates **readable random passwords** (e.g. `tulip-4827-river`) and stores **bcrypt hashes only**.
 - Writes **`credentials/couples-<date>.csv`** (`couple, username, password`) for the researcher to send to each partner's **study-issued email** separately. **`credentials/` is in `.gitignore`. Never commit it.**
-- Idempotent: it skips a partner who already has an account. A `--reset c3b` option regenerates one password (the chosen name is kept).
+- Idempotent: it skips a partner who already has an account. A `--reset c3b` option regenerates one password (the chosen name is kept); it is also the new given password for §6.1.10.
+- `--backfill-given` (run once): stores the given password's hash, from the CSVs, for accounts set up before 2026-12-26, so they can use `/forgot`. It changes no current password.
 
 ### 6.4 Data model: auth collections
 ```ts
 couples:      { _id, code: "C01", createdAt, studyStartAt?, studyEndAt?,
                 sessionLimit?, sessionsCountFrom? }   // §7.1: own limit (default 12), last reset of the count
-users:        { _id, username: "c1a", passwordHash, coupleId, role: "A"|"B",
-                displayLabel?: string,       // name chosen at first login, e.g. "Rafi"
+users:        { _id, username: "c1a", passwordHash, givenPasswordHash?, coupleId, role: "A"|"B",
+                displayLabel?: string,       // chosen name, e.g. "Rafi"; unique, also a login
                 settings: { outputLanguage: "mixed"|"english"|"bangla", tone: "friend"|"advisor",
                             notifications: "low"|"off" },
                 mustSetup?: boolean,         // until the first-login setup is done (§6.1.9)
@@ -231,7 +236,7 @@ users:        { _id, username: "c1a", passwordHash, coupleId, role: "A"|"B",
 authSessions: { _id, tokenHash, userId, createdAt, expiresAt, userAgent }   // TTL index on expiresAt
 loginAttempts:{ _id, username, failedCount, lockedUntil? }
 ```
-Indexes: `users.username` unique; `authSessions.tokenHash` unique; a TTL index on `authSessions.expiresAt`.
+Indexes: `users.username` unique; `users.displayLabel` unique ignoring case, where set; `authSessions.tokenHash` unique; a TTL index on `authSessions.expiresAt`.
 
 ---
 
@@ -492,7 +497,7 @@ All five ratings are required to submit; there is **no Skip button** (removed 20
 **End of week (outside the app):** SUS plus a short interview on reasons to continue or stop.
 
 **Event names (M11):**
-- **Account:** `login`, `login_failed {reason}`, `account_setup`, `consent_given`, `logout`
+- **Account:** `login`, `login_failed {reason}`, `account_setup`, `password_reset`, `password_reset_failed {reason}`, `consent_given`, `logout`
 - **Waiting room:** `session_started {topic, note}`, `joined {msToJoin}`, `session_cancelled {reason, msWaited}`, `session_limit` (a start refused, §7.1), and `transition {from, to}` for every state change
 - **Steps:** `check_in {cooldown}` (never the rating), `side_submitted {inputMode, kind}`, `put_into_words`, `clarify_answer {index, skipped}`, `more_questions {yes}`, `summary_accept` / `summary_edit` / `summary_explain {reasons}` / `summary_reopen`, `something_missing`, `fair`, `want_options {taps}`, `want_suggestion {taps}`
 - **Plan:** `choice {kind}`, `plan_edit {tidied, merged}`, `plan_clash`, `plan_agree`
@@ -570,7 +575,7 @@ All five ratings are required to submit; there is **no Skip button** (removed 20
 | D1 | ~~Enable Gemini billing before the pilot?~~ **Resolved 2026-12-24:** paid OpenRouter instead; requests use `data_collection: "deny"`. Verify OpenRouter's and the routed providers' data terms before citing "no-retention" in the paper. | Set a credit limit on the key. |
 | D2 | Study size: the paper says 10–12 couples; the current plan is about 7. AI quota is no longer the limit (§9.1). | The seed script takes `--count`. |
 | D3 | Account labels: the team suggested "male/female" accounts. The spec uses neutral **A/B** so gender isn't encoded in logs or the UI, and each user may set an optional nickname. Keep A/B? | **Decided 2026-12-25:** A/B accounts; each person chooses a name at first login (§6.1.9). |
-| D4 | Should users be able to change the given password? | **Decided 2026-12-25:** yes, once, at first login (§6.1.9). Later changes go through `--reset`. |
+| D4 | Should users be able to change the given password? | **Decided 2026-12-25:** yes, at first login (§6.1.9). **2026-12-26:** also at `/forgot` with the given username and password (§6.1.10). |
 | D5 | Verify the help directory numbers. | Not yet verified. |
 | D6 | If the pilot shows polling lag, move live sync to SSE or Socket.IO on a separate server? | Polling. |
 
@@ -584,6 +589,7 @@ All five ratings are required to submit; there is **no Skip button** (removed 20
 - [x] 5 wrong passwords lock the username for 10 minutes.
 - [x] Passwords are stored only as bcrypt hashes. The credentials CSV is git-ignored.
 - [x] First login: only `/setup` is reachable until a name and new password are set; then the given password fails, and the given username works with the new one. *(`tests/auth.test.ts`)*
+- [x] The chosen name logs in too, with one shared lockout; `/forgot` needs the given username and password; changing the name needs the current password. *(`tests/auth.test.ts`)*
 - [x] `c02-a` gets a 404 on any C01 session URL or API. *(Verified in M3: `tests/waiting.test.ts`.)*
 
 **Waiting room (M3)**

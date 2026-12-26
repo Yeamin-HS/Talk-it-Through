@@ -9,12 +9,13 @@ import { IconLink } from "@/components/ui/IconButton";
 import { WebHeader } from "@/components/ui/WebHeader";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import LogoutButton from "./LogoutButton";
+import NameForm from "./NameForm";
 
 export const dynamic = "force-dynamic";
 
 // Settings (screen 21; spec DR8, DR9, DR10, T4, T5, G17): output language, tone (with a
 // preview), private About-me notes, notifications, "Remember past sessions", and the
-// account card with Log out. Each partner's settings are their own.
+// account card with Change name (§6.1.11) and Log out. Each partner's settings are their own.
 export default async function SettingsPage() {
   const user = await requirePageUser();
   const [coupleCode, partner, aboutMe] = await Promise.all([getCoupleCode(user.coupleId), getPartner(user), readAboutMe(user._id)]);
@@ -55,6 +56,7 @@ export default async function SettingsPage() {
                 <p className="text-small text-ink-2">Couple {coupleCode} · study account</p>
               </div>
             </div>
+            <NameForm current={user.displayLabel ?? null} username={user.username} />
             <LogoutButton />
           </Card>
         </div>

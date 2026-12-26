@@ -10,12 +10,12 @@ import { NAME_MAX, cleanName, passwordOk } from "@/lib/account";
 
 const MESSAGES = {
   name: [
-    `Please write a name with letters, up to ${NAME_MAX} characters.`,
-    "অক্ষর দিয়ে একটি নাম লিখুন, সর্বোচ্চ ৩০ অক্ষর।",
+    `Please write a name with letters, up to ${NAME_MAX} characters, and not a username like c1a.`,
+    "অক্ষর দিয়ে একটি নাম লিখুন, সর্বোচ্চ ৩০ অক্ষর। c1a-এর মতো ইউজারনেম দেবেন না।",
   ],
-  same_name: [
-    "Your partner already uses this name. Please choose a different one.",
-    "আপনার সঙ্গী এই নামটি ব্যবহার করছেন। অন্য একটি নাম দিন।",
+  name_taken: [
+    "This name is already in use. Please choose a different one.",
+    "এই নামটি আগেই ব্যবহার হয়েছে। অন্য একটি নাম দিন।",
   ],
   password: ["This password is too long. Please choose a shorter one.", "পাসওয়ার্ডটি বেশি বড়। ছোট একটি দিন।"],
   mismatch: ["The two passwords are not the same.", "পাসওয়ার্ড দুটি মিলছে না।"],
@@ -50,7 +50,7 @@ export default function SetupForm({ username }: { username: string }) {
       if (res.ok) return router.replace("/login?reason=ready");
       if (res.status === 401 || res.status === 409) return router.replace("/login");
       const data = await res.json().catch(() => ({}));
-      setError(data.error === "name" || data.error === "same_name" || data.error === "password" ? data.error : "server");
+      setError(data.error === "name" || data.error === "name_taken" || data.error === "password" ? data.error : "server");
     } catch {
       setError("server");
     }
@@ -70,7 +70,7 @@ export default function SetupForm({ username }: { username: string }) {
     <form onSubmit={onSubmit} className="contents" noValidate>
       <TextField
         label="Your name"
-        helper="Your partner and the AI facilitator will see this name. A first name or nickname is enough."
+        helper="Your partner and the AI facilitator will see this name. A first name or nickname is enough. You can also log in with it."
         value={name}
         onChange={(e) => setName(e.target.value)}
         autoComplete="off"
@@ -100,9 +100,11 @@ export default function SetupForm({ username }: { username: string }) {
       <TextField label="New password again" value={again} onChange={(e) => setAgain(e.target.value)} {...secret} />
 
       <Note tone="Info">
-        Your username stays <strong className="font-semibold">{username}</strong>. Use it with your new password to log in.
+        Your username stays <strong className="font-semibold">{username}</strong>. Log in with it or with your name, and your new
+        password. Keep the password your research team gave you: you need it if you ever forget the new one.
         <span lang="bn" className="block">
-          আপনার ইউজারনেম <strong className="font-semibold">{username}</strong> থাকবে। নতুন পাসওয়ার্ড দিয়ে লগইন করুন।
+          আপনার ইউজারনেম <strong className="font-semibold">{username}</strong> থাকবে। ইউজারনেম বা আপনার নাম, আর নতুন পাসওয়ার্ড দিয়ে লগইন করুন। রিসার্চ টিমের
+          দেওয়া পাসওয়ার্ডটি রেখে দিন: নতুনটি ভুলে গেলে সেটি লাগবে।
         </span>
       </Note>
 
