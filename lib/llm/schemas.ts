@@ -41,9 +41,9 @@ export const SCHEMAS = {
   put_into_words: z.object({ rewritten: text(4000) }),
   // "No questions needed" = an empty list (spec §9.2). Quick replies are the
   // tap-to-answer pills of screen 09.
-  clarify: z.object({ questions: z.array(Question).max(2) }),
-  // The follow-up round, only when both asked for more: 2 + 3 = at most 5 each (QUESTIONS_MAX).
-  clarify_more: z.object({ questions: z.array(Question).max(3) }),
+  clarify: z.object({ questions: z.array(Question).max(3) }),
+  // A follow-up round, only when both asked for more: 3, then 4 (QUESTION_ROUNDS in lib/session/machine.ts).
+  clarify_more: z.object({ questions: z.array(Question).max(4) }),
   summarize_own: OwnSummary,
   rewrite_own: OwnSummary,
   // forB only when B's tone differs from A's (DR9). Always in English: both read it.

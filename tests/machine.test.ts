@@ -17,6 +17,7 @@ import {
   type MachineParticipant,
   type MachineSession,
   type SessionState,
+  QUESTIONS_MAX,
 } from "../lib/session/machine.ts";
 
 const NOW = Date.UTC(2026, 11, 14, 12, 0, 0);
@@ -24,7 +25,7 @@ const at = (msAgo = 0) => new Date(NOW - msAgo);
 
 /** A participant who has done everything (every gate satisfied). */
 const done = (): MachineParticipant => ({
-  joinedAt: at(), lastSeenAt: at(1000), checkIn: { rating: 2, at: at() }, submittedAt: at(), clarifiedAt: at(), wantsMore: false,
+  joinedAt: at(), lastSeenAt: at(1000), checkIn: { rating: 2, at: at() }, submittedAt: at(), clarifiedAt: at(), noMore: true,
   ownConfirmedAt: at(), fairAt: at(), wantsOptions: true, wantsSuggestion: true, planAgreedAt: at(), readyAt: at(), doneAt: at(),
 });
 /** A participant who has only joined and is present. */
@@ -115,18 +116,25 @@ test("waiting → check_in needs both joined AND present (heartbeat < 20 s)", ()
   assert.equal(checkTransition(session("waiting", [fresh(), { lastSeenAt: at() }]), "check_in", NOW).ok, false);
 });
 
-test("clarifying → reviewing_own: one 'no' to more questions is enough; two 'yes' wait for the follow-ups", () => {
+test("clarifying → reviewing_own: one 'no' is enough at either offer; two 'yes' wait for the next round", () => {
   const go = (a: Partial<MachineParticipant>, b: Partial<MachineParticipant>) =>
     checkTransition(session("clarifying", [{ clarifiedAt: at(), ...a }, { clarifiedAt: at(), ...b }]), "reviewing_own", NOW);
   const undecided = { ok: false, reason: "both_must_decide_on_more" };
+  const pending = { ok: false, reason: "both_must_answer_or_skip" };
+  assert.equal(QUESTIONS_MAX, 10);
   assert.deepEqual(go({}, {}), undecided);
-  assert.deepEqual(go({ wantsMore: true }, {}), undecided);
-  assert.deepEqual(go({ wantsMore: true }, { wantsMore: true }), undecided, "follow-ups not written yet");
-  assert.ok(go({ wantsMore: true }, { wantsMore: false }).ok);
-  assert.equal(go({ wantsMore: false }, { clarifiedAt: undefined }).ok, false, "the other is still answering");
-  const more = { wantsMore: true, moreCount: 3 };
-  assert.ok(go(more, more).ok);
-  assert.equal(go(more, { ...more, clarifiedAt: undefined }).ok, false, "follow-ups not answered yet");
+  assert.deepEqual(go({ moreYes: 1 }, {}), undecided);
+  assert.deepEqual(go({ moreYes: 1 }, { moreYes: 1 }), pending, "the next round isn't written yet");
+  assert.ok(go({ moreYes: 1 }, { noMore: true }).ok);
+  assert.deepEqual(go({ noMore: true }, { clarifiedAt: undefined }), pending, "the other is still answering");
+
+  const second = { moreYes: 1, moreRounds: 1 };
+  assert.deepEqual(go(second, second), undecided, "the second offer");
+  assert.ok(go(second, { ...second, noMore: true }).ok);
+  assert.deepEqual(go({ ...second, noMore: true }, { moreYes: 1 }), pending, "a fast 'no' waits for the partner's unwritten round");
+  const last = { moreYes: 2, moreRounds: 2 };
+  assert.ok(go(last, last).ok, "no third offer");
+  assert.deepEqual(go(last, { ...last, clarifiedAt: undefined }), pending);
 });
 
 test("paused resumes only to the previous state, with both ready and present", () => {

@@ -10,8 +10,8 @@ export type Answered = { question: string; answer: string | null };
 export interface Inputs {
   put_into_words: { topic: Topic; draft: string; reader: Reader };
   clarify: { topic: Topic; side: string; reader: Reader };
-  /** The follow-up round: the same side again, with every earlier question and answer. */
-  clarify_more: { topic: Topic; side: string; answers: Answered[]; reader: Reader };
+  /** A follow-up round of `count` questions: the same side again, with every earlier question and answer. */
+  clarify_more: { topic: Topic; side: string; answers: Answered[]; count: number; reader: Reader };
   summarize_own: {
     topic: Topic;
     side: string;
@@ -135,18 +135,18 @@ ${replyRules(i.reader, i.draft)}`),
   }),
 
   clarify: (i) => ({
-    system: system(`Task: read one partner's private side. Before summarising it, ask 2 short, open, neutral questions about what would help you understand them best (what happened, what they feel, or what they need).
-- Don't ask what they already told you. Ask fewer than 2 only if there is really nothing useful left to ask (then return a shorter or empty "questions" list).
+    system: system(`Task: read one partner's private side. Before summarising it, ask 3 short, open, neutral questions about what would help you understand them best (what happened, what they feel, or what they need).
+- Don't ask what they already told you. Each question should be about something different. Ask fewer than 3 only if there is really nothing useful left to ask (then return a shorter or empty "questions" list).
 ${QUESTION_RULES}
 ${replyRules(i.reader, i.side)}`),
     user: `${topicLine(i.topic)}\n\n${tag("side", i.side)}`,
   }),
 
   clarify_more: (i) => ({
-    system: system(`Task: you read one partner's private side and asked them some questions. The couple then asked for more questions before you summarise. Ask 3 new short, open, neutral questions that go deeper into what this partner said.
+    system: system(`Task: you read one partner's private side and asked them some questions. The couple then asked for more questions before you summarise. Ask ${i.count} new short, open, neutral questions that go deeper into what this partner said.
 - Build on their side AND their earlier answers: follow up on something they actually mentioned (a feeling, a need, an event, what they hope for). Stay on this topic.
 - Never repeat or rephrase an earlier question, and don't ask what they already told you. If they skipped a question, don't press them on it.
-- Each question should be about something different. Ask fewer than 3 only if there is really nothing useful left to ask.
+- Each question should be about something different. Ask fewer than ${i.count} only if there is really nothing useful left to ask.
 ${QUESTION_RULES}
 ${replyRules(i.reader, latestWords(i))}`),
     user: [topicLine(i.topic), tag("side", i.side), answeredText(i.answers)].filter(Boolean).join("\n\n"),

@@ -22,11 +22,19 @@ const MOCKS: { [S in Step]: (i: Inputs[S]) => Output<S> } = {
         text: "Is the hard part the travelling itself, or finding out about the plan at the last minute?",
         replies: ["The travelling", "The last minute", "Both"],
       },
+      { text: "How did you feel when you heard about the plan?", replies: ["Left out", "Worried", "Tired"] },
+      { text: "What matters most to you about Eid this year?", replies: [] },
     ],
   }),
 
-  clarify_more: () => ({
-    questions: [
+  // The last round has 4 (QUESTION_ROUNDS).
+  clarify_more: (i) => ({
+    questions: i.count === 4 ? [
+      { text: "When did the two of you last plan something in a way that felt good?", replies: [] },
+      { text: "What worries you most if nothing changes?", replies: ["More arguments", "Growing apart"] },
+      { text: "What could you do yourself that might make this easier?", replies: [] },
+      { text: "Is there anything important I haven't asked about?", replies: [] },
+    ] : [
       { text: "When a plan is made without you, what do you wish had happened instead?", replies: ["A quick call", "Deciding together"] },
       { text: "What would a good Eid look like for you this year?", replies: [] },
       { text: "Is there something you would like them to understand about how this feels?", replies: [] },

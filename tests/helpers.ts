@@ -73,6 +73,13 @@ export async function removeCouples(db: Db, codes: string[]) {
   await db.collection("couples").deleteMany({ code: { $in: codes } });
 }
 
+/** Answers questions `from`..`to` of a clarifying round, in order (text null = skip). */
+export async function answerRound(d: Device, id: string, text: string | null = null, from = 0, to = 2): Promise<Response> {
+  let res!: Response;
+  for (let index = from; index <= to; index++) res = await d.post(`/api/session/${id}/action`, { type: "answer", index, text });
+  return res;
+}
+
 /** Polls `get` until `ok(value)` (AI work runs after the response, so results arrive a little later). */
 export async function waitFor<T>(get: () => Promise<T>, ok: (v: T) => boolean, what: string, ms = 20_000): Promise<T> {
   const end = Date.now() + ms;

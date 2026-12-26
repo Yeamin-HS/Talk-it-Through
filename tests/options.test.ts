@@ -4,7 +4,7 @@
 import { after, before, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { ObjectId, type Db, type MongoClient } from "mongodb";
-import { Device, connect, createCouples, removeCouples, waitFor } from "./helpers.ts";
+import { Device, connect, createCouples, removeCouples, waitFor, answerRound } from "./helpers.ts";
 
 const CODES = ["C988", "C987"];
 let client: MongoClient;
@@ -41,7 +41,7 @@ async function toShared(fair = true) {
   for (const d of [A, B]) await act(d, { type: "check_in", rating: 2 });
   for (const d of [A, B]) await act(d, { type: "submit_side", text: "my side" });
   await until(A, (v) => v.state === "clarifying", "clarifying");
-  for (const d of [A, B]) await act(d, { type: "answer", index: 0, text: null });
+  for (const d of [A, B]) await answerRound(d, id);
   await act(A, { type: "more_questions", yes: false });
   await until(A, (v) => v.me.summary, "A summary");
   await until(B, (v) => v.me.summary, "B summary");

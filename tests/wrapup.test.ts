@@ -4,7 +4,7 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { ObjectId, type Db, type MongoClient } from "mongodb";
-import { Device, connect, createCouples, removeCouples, waitFor } from "./helpers.ts";
+import { Device, connect, createCouples, removeCouples, waitFor, answerRound } from "./helpers.ts";
 
 const CODES = ["C983", "C982"];
 const CONTENT = ["privateEntries", "privateSummaries", "sharedViews", "optionSets", "plans"];
@@ -48,8 +48,8 @@ async function toWrapUp({ full = false } = {}) {
   await act(A, { type: "submit_side", text: "Ami chai amra eksathe Eid plan kori." });
   await act(B, { type: "submit_side", text: "আমার মা এবার একা থাকবে।" });
   await until(A, (v) => v.state === "clarifying", "clarifying");
-  await act(A, { type: "answer", index: 0, text: "The last minute." });
-  await act(B, { type: "answer", index: 0, text: "Both." });
+  await answerRound(A, id, "The last minute.");
+  await answerRound(B, id, "Both.");
   await act(A, { type: "more_questions", yes: false });
   await until(A, (v) => v.me.summary, "A summary");
   await until(B, (v) => v.me.summary, "B summary");

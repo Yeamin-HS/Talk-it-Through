@@ -87,8 +87,9 @@ export interface MachineParticipant {
   checkIn?: { rating: number; at: Date };
   submittedAt?: Date;
   clarifiedAt?: Date; // answered or skipped every question asked so far
-  wantsMore?: boolean; // "Ask us more questions" (true) or "Go to our summaries" (false); needs both (T2)
-  moreCount?: number; // follow-up questions written after both said yes
+  moreYes?: number; // how many offers of more questions this partner said yes to; a round needs both (T2)
+  noMore?: boolean; // "Go to our summaries": one is enough, no more offers
+  moreRounds?: number; // follow-up rounds written for this partner (0 to MORE_ROUNDS_MAX)
   ownConfirmedAt?: Date;
   fairAt?: Date;
   wantsOptions?: boolean;
@@ -117,9 +118,20 @@ const both = (s: MachineSession, ok: (p: MachineParticipant) => boolean) =>
   s.participants.length === 2 && s.participants.every(ok);
 export const isPlanMode = (s: { topicType?: TopicType }) => s.topicType === "plan";
 
-/** Both tapped "Ask us more questions". */
-export const bothWantMore = (s: { participants: MachineParticipant[] }) =>
-  s.participants.length === 2 && s.participants.every((p) => p.wantsMore === true);
+/** Clarifying questions per partner, round by round (team decision 2026-12-26): 3, then 3
+ *  more and 4 more, each only if both ask for it. At most 10 each. */
+export const QUESTION_ROUNDS = [3, 3, 4] as const;
+export const QUESTIONS_MAX = QUESTION_ROUNDS.reduce((sum, n) => sum + n, 0);
+export const MORE_ROUNDS_MAX = QUESTION_ROUNDS.length - 1;
+
+/** Both asked for a follow-up round that isn't written for this partner yet. */
+export const roundDue = (s: { participants: MachineParticipant[] }, p: MachineParticipant) =>
+  s.participants.length === 2 && s.participants.every((x) => (x.moreYes ?? 0) > (p.moreRounds ?? 0));
+
+/** Answered or skipped everything, with no round on its way. The two partners can be a
+ *  round apart: one may finish before the other's questions are even written. */
+export const questionsDone = (s: { participants: MachineParticipant[] }, p: MachineParticipant) =>
+  !!p.clarifiedAt && !roundDue(s, p);
 
 /** Both tapped "Show options" (T2), and found the shared view fair (plan-together mode has no fair step). */
 const bothAskedForOptions = (s: MachineSession) => both(s, (p) => !!p.wantsOptions && (isPlanMode(s) || !!p.fairAt));
@@ -137,11 +149,11 @@ const GUARDS: Partial<Record<`${SessionState}>${SessionState}`, Guard>> = {
   "check_in>telling": (s) => (both(s, (p) => !!p.checkIn) ? null : "both_must_check_in"),
   "telling>clarifying": (s) => (isPlanMode(s) ? "plan_mode" : both(s, (p) => !!p.submittedAt) ? null : "both_must_submit"),
   "telling>shared_review": (s) => (!isPlanMode(s) ? "not_plan_mode" : both(s, (p) => !!p.submittedAt) ? null : "both_must_submit"),
-  // Then the offer of more questions: one "no" is enough to move on; two "yes" means the
-  // follow-up questions must be written and answered (or skipped) first.
+  // After each round comes the offer of more questions, until the last round: one "no" is
+  // enough to move on; two "yes" means the next round must be answered (or skipped) first.
   "clarifying>reviewing_own": (s) =>
-    !both(s, (p) => !!p.clarifiedAt) ? "both_must_answer_or_skip"
-    : s.participants.some((p) => p.wantsMore === false) || both(s, (p) => p.moreCount !== undefined) ? null
+    !both(s, (p) => questionsDone(s, p)) ? "both_must_answer_or_skip"
+    : s.participants.some((p) => p.noMore) || both(s, (p) => (p.moreRounds ?? 0) >= MORE_ROUNDS_MAX) ? null
     : "both_must_decide_on_more",
   "reviewing_own>shared_review": (s) => (both(s, (p) => !!p.ownConfirmedAt) ? null : "both_must_confirm"),
   "shared_review>reviewing_own": (s) =>
@@ -233,9 +245,6 @@ export type PauseKind = (typeof PAUSE_KINDS)[number];
 export const NOTE_MAX = 280;
 export const SIDE_MAX = 4000; // "Your side"
 export const ANSWER_MAX = 1000; // a clarify answer or an "Explain to the AI" correction
-/** Clarifying questions per partner: at most 2 first, then up to 3 more if both ask
- *  (the per-round limits are in lib/llm/schemas.ts). */
-export const QUESTIONS_MAX = 5;
 export const SUMMARY_MAX = 1500; // "Edit myself"
 export const PLAN_MAX = 2000; // the couple's plan
 export const EXPLAIN_REASONS = ["too_strong", "missed_something", "wrong_feeling"] as const;

@@ -19,7 +19,7 @@ import type { InsightsOut, OptionOut, OverlapOut, SuggestionOut } from "@/lib/ll
 import type { Reader, SharedInput } from "@/lib/llm/prompts";
 import { logEvent } from "@/lib/log/events";
 import { screenText } from "@/lib/safety/keywords";
-import { ACTIVE_STATES, AI_GIVE_UP_MS, AI_RETRY_MS, bothWantMore, isActive, isPlanMode } from "./machine";
+import { ACTIVE_STATES, AI_GIVE_UP_MS, AI_RETRY_MS, QUESTIONS_MAX, QUESTION_ROUNDS, roundDue, isActive, isPlanMode } from "./machine";
 import * as content from "./content";
 import {
   getSession, pauseSession, refresh, rememberedSession, safetyStop, type AiBreak, type Participant, type SessionDoc,
@@ -54,8 +54,8 @@ export function nextAiJob(s: SessionDoc): AiJob | null {
     const i = ps.findIndex((p) => p.questionCount === undefined);
     if (i >= 0) return { kind: "clarify", i };
   }
-  if (s.state === "clarifying" && bothWantMore(s)) {
-    const i = ps.findIndex((p) => p.moreCount === undefined);
+  if (s.state === "clarifying") {
+    const i = ps.findIndex((p) => roundDue(s, p));
     if (i >= 0) return { kind: "clarify_more", i };
   }
   if (s.state === "reviewing_own") {
@@ -237,10 +237,13 @@ async function doJob(s: SessionDoc, job: AiJob) {
     // The model keeps no memory between calls: it gets the whole side and every earlier
     // question and answer again. Only this partner's own, never the other's (§8.1).
     const side = (await content.mySide(s._id, p.userId)) ?? "";
-    const out = await callLLM("clarify_more", { topic, side, answers: await answered(s, p), reader: me.reader }, ctx);
-    const n = out.questions.length;
-    await content.addEntry(s._id, p.userId, { kind: "clarify_questions", questions: out.questions, more: true });
-    await setParticipant(s, job.i, { moreCount: n, questionCount: (p.questionCount ?? 0) + n }, n ? ["clarifiedAt"] : []);
+    const round = (p.moreRounds ?? 0) + 1;
+    const asked = p.questionCount ?? 0;
+    const count = Math.min(QUESTION_ROUNDS[round], QUESTIONS_MAX - asked);
+    const out = await callLLM("clarify_more", { topic, side, answers: await answered(s, p), count, reader: me.reader }, ctx);
+    const questions = out.questions.slice(0, count);
+    await content.addEntry(s._id, p.userId, { kind: "clarify_questions", questions, more: round });
+    await setParticipant(s, job.i, { moreRounds: round, questionCount: asked + questions.length }, questions.length ? ["clarifiedAt"] : []);
     return;
   }
 

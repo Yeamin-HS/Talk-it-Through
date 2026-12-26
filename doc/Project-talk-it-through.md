@@ -284,7 +284,7 @@ any active or paused → wrap_up  (Leave with "Keep what you worked out"; the pa
 | **waiting** | As in §7.1. | Both joined and present. |
 | **check_in** | Calm first: each partner rates how they feel (1–5). If either rates high tension, offer a 2-minute cool-down. | Both done. |
 | **telling** | Each partner writes or speaks their side **privately**. "Help me put this into words" rewrites only their own draft. The UI shows "Waiting for your partner to share their side." | Both submitted. |
-| **clarifying** | The AI asks each partner up to 2 private questions. Answer or skip. Then both are offered more: only if **both** tap **Ask us more questions** (T2) does the AI ask each up to 3 more (**5 at most each**), building on their own side and earlier answers. The offer comes once. | Both done, and either one partner taps **Go to our summaries** or both have finished the follow-ups. |
+| **clarifying** | The AI asks each partner up to 3 private questions. Answer or skip. Then both are offered more: only if **both** tap **Ask us more questions** (T2) does the AI ask each up to 3 more, building on their own side and earlier answers. The same offer comes once more after those, for up to 4 more, the last ones: **3 + 3 + 4, 10 at most each** (2026-12-26, team decision). | Both done, and either one partner taps **Go to our summaries** (at either offer) or both have finished the last round. |
 | **reviewing_own** | A private AI summary is shown only to its author: **Accept / Edit myself / Explain to the AI**. The partner's status chip shows progress but not content. | Both confirm. |
 | **shared_review** | Both see their confirmed summaries (with an "edited" marker if edited), then **Where you agree / Where you differ / Possible misunderstandings**. Each taps **This is fair** or **Something's missing** (which sends that partner back to `reviewing_own`). | Both tap This is fair. |
 | **options_shown** | For every topic. Only if both tap **Show options**, on the shared view or still while planning (once per session): 2–3 unranked cards, each with why it might help and what it asks of A and of B. **Suggest one** needs both taps (T2). There is also **We'll take it from here**. | Optional. |
@@ -308,7 +308,7 @@ sessions: { _id, coupleId, topicType: "disagreement"|"decision"|"plan"|"checkin"
                              surveyAt?,                     // answered or skipped the micro-survey (M9)
                              // AI progress, no content (M6):
                              questionCount?, answeredCount?, summaryAt?, rewriting?,
-                             wantsMore?: boolean, moreCount?,  // the offer of more questions; follow-ups written
+                             moreYes?, noMore?, moreRounds?,   // offers of more questions said yes to; said no; follow-up rounds written
                              // safety (M8), never in the partner's view:
                              checkDueAt?, checkedUpTo?,     // entries waiting for entry_check / checked up to
                              heatAt? }],                    // high heat: suggest a pause to this partner only
@@ -386,7 +386,7 @@ surveys:      { _id, sessionId, coupleCode, role, skipped, answers?: { accurate,
 ### 9.1 Quota reality (OpenRouter, since 2026-12-24)
 
 - Paid credits on OpenRouter (key limit $10 at setup, 2026-12-24). There is no small daily request limit like Gemini's free tier had; the app's own cap is `LLM_OPENROUTER_DAILY_BUDGET` (default 500 calls per model per day) and pacing is `LLM_OPENROUTER_RPM` (default 20 a minute).
-- The study needs about 7 couples × 3 sessions × ~11 calls ≈ 230 calls a day at most.
+- The study needs about 7 couples × 3 sessions × ~11 calls ≈ 230 calls a day (≈ 400 if every couple takes every question round).
 - Live check (2026-12-24, `openai/gpt-oss-120b`): `entry_check` and `clarify` in Banglish both returned valid JSON in about 3 s; ~500–600 tokens in and 200–500 out per call.
 - **Set a credit limit on the OpenRouter key** as the hard spending stop. If credits run out, calls fail and couples see the "short break" message (§9.3).
 - *History:* until 2026-12-23 the app used the Gemini free tier (20 requests a day per Flash model, about 3 sessions a day in total).
@@ -399,7 +399,7 @@ surveys:      { _id, sessionId, coupleCode, role, skipped, answers?: { accurate,
 - **Per-minute pacing:** a DB queue keeps calls at `LLM_OPENROUTER_RPM` per minute or fewer per model (default 20); extra calls wait for a slot (up to 45 s) rather than fail.
 - On HTTP 429 or 5xx: retry at 2 s, 5 s and 10 s (respect `Retry-After` if present), then use `OPENROUTER_FALLBACK_MODEL`, then go to the **limit-hit behaviour** in §9.3.
 - Log the step, model, latency, tokens, retries, fallback and the **raw error body**. **Never log prompt or response text.**
-- Send each step only what it needs. **Budget: 11 or fewer calls per disagreement session, or 15 when both ask for more questions** (+2 `clarify_more`, +2 `entry_check`). Ways to save calls:
+- Send each step only what it needs. **Budget: 11 or fewer calls per disagreement session, plus 4 for each extra question round** both ask for (+2 `clarify_more`, +2 `entry_check`): 15 with one, 19 with both. Ways to save calls:
   - Run `heat_check` and `safety_check` as **one combined call** per entry (`{ heat, flag, confidence }`). (M8: one call per side, one for each partner's clarify answers together (per round), one per "Explain to the AI". Own edits and plan edits get the local keyword screen only.)
   - `clarify` may return "no questions needed"; the couple is still offered more questions.
   - Don't call the AI for status changes, presence or UI text.
@@ -435,8 +435,8 @@ surveys:      { _id, sessionId, coupleCode, role, skipped, answers?: { accurate,
 |---|---|---|
 | `note_draft` | topic, the starter's rough note | `{ text }` (the starter edits it) |
 | `put_into_words` | own draft | `{ rewritten }` |
-| `clarify` | one side plus topic | `{ questions: [{ text, replies[0..3] }] (0..2) }`: an empty list = no questions needed (§9.2); `replies` are the quick-reply pills of screen 09 |
-| `clarify_more` | the same side again, plus all of this partner's earlier questions and answers (never the other partner's) | `{ questions: [{ text, replies[0..3] }] (0..3) }`; only when both asked for more |
+| `clarify` | one side plus topic | `{ questions: [{ text, replies[0..3] }] (0..3) }`: an empty list = no questions needed (§9.2); `replies` are the quick-reply pills of screen 09 |
+| `clarify_more` | the same side again, plus all of this partner's earlier questions and answers (never the other partner's), and how many to ask (3, then 4) | `{ questions: [{ text, replies[0..3] }] (0..4) }`; only when both asked for more; the server cuts any extra |
 | `summarize_own` | one side, answers, About-me | `{ summary, keyFeelings[], keyNeeds[] }`: `summary` is in the **first person** ("I want…") so that what the partner sees after confirmation is exactly what the author confirmed |
 | `rewrite_own` | summary plus "explain to AI" text | same as above |
 | `shared_view` | **both confirmed summaries only** | `{ forA: { agree[], differ[], misunderstandings[] }, forB? }`: `forB` only when B's tone differs (one call either way) |
@@ -499,7 +499,7 @@ All five ratings are required to submit; there is **no Skip button** (removed 20
 **Event names (M11):**
 - **Account:** `login`, `login_failed {reason}`, `account_setup`, `password_reset`, `password_reset_failed {reason}`, `consent_given`, `logout`
 - **Waiting room:** `session_started {topic, note}`, `joined {msToJoin}`, `session_cancelled {reason, msWaited}`, `session_limit` (a start refused, §7.1), and `transition {from, to}` for every state change
-- **Steps:** `check_in {cooldown}` (never the rating), `side_submitted {inputMode, kind}`, `put_into_words`, `clarify_answer {index, skipped}`, `more_questions {yes}`, `summary_accept` / `summary_edit` / `summary_explain {reasons}` / `summary_reopen`, `something_missing`, `fair`, `want_options {taps}`, `want_suggestion {taps}`
+- **Steps:** `check_in {cooldown}` (never the rating), `side_submitted {inputMode, kind}`, `put_into_words`, `clarify_answer {index, skipped}`, `more_questions {yes, offer}` (offer = 1 or 2), `summary_accept` / `summary_edit` / `summary_explain {reasons}` / `summary_reopen`, `something_missing`, `fair`, `want_options {taps}`, `want_suggestion {taps}`
 - **Plan:** `choice {kind}`, `plan_edit {tidied, merged}`, `plan_clash`, `plan_agree`
 - **Pauses:** `pause {kind, during}`, `leave {during, keep}`, `ready`, `resume {to, after, pausedMs, auto}` (auto = the timer ended it)
 - **Calm and safety:** `heat_suggested` / `heat_accepted` / `heat_dismissed`, `safety_stop {source}`
@@ -617,7 +617,7 @@ All five ratings are required to submit; there is **no Skip button** (removed 20
 - [x] A forced 429 shows the "short break" message, keeps all input, and recovers via retry or fallback. *(M5, `core.test.ts`.)*
 - [x] When `LLM_OPENROUTER_DAILY_BUDGET` is reached, calls skip to the fallback; when both models are spent, Home shows the "resting" message and Start is disabled. *(M5 + M8: `llm.test.ts`, `safety.test.ts`; the start route also refuses with 503.)*
 - [x] If the AI is unavailable, the local safety keyword screen still triggers `safety_stop` on a test phrase. *(M8, `safety.test.ts`.)*
-- [ ] A full real session uses **11 or fewer** AI calls (15 with more questions) (checked in `llmUsage`). *(In mock mode a full session with options and a suggestion makes exactly 11 calls (M9, `wrapup.test.ts`). Still to confirm with real calls.)*
+- [ ] A full real session uses **11 or fewer** AI calls (15 or 19 with more questions) (checked in `llmUsage`). *(In mock mode a full session with options and a suggestion makes exactly 11 calls (M9, `wrapup.test.ts`). Still to confirm with real calls.)*
 - [ ] Works on a slow 3G throttle; polling resumes after a network drop.
 - [ ] At least 3 meaningful tasks are demoable end to end (§1).
 

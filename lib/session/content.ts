@@ -19,7 +19,7 @@ export type Question = { text: string; replies: string[] };
 type EntryBody =
   | { kind: "side"; text: string; inputMode: "typed" | "voice" }
   | { kind: "ideas"; text: string; inputMode: "typed" | "voice" }
-  | { kind: "clarify_questions"; questions: Question[]; more?: true } // more = the follow-up round
+  | { kind: "clarify_questions"; questions: Question[]; more?: number } // more = which follow-up round (1, 2); none = the first questions
   | { kind: "clarify_answer"; index: number; text: string | null }
   | { kind: "explain"; text: string; reasons: string[] };
 type EntryDoc = { sessionId: ObjectId; authorId: ObjectId; createdAt: Date; purgeAfter: Date } & EntryBody;
@@ -95,11 +95,12 @@ export async function mySide(sessionId: ObjectId, authorId: ObjectId): Promise<s
   return (await myEntries(sessionId, authorId, "side")).at(-1)?.text ?? null;
 }
 
-/** The AI's questions to this author: the first round, then the follow-ups. The latest entry
+/** The AI's questions to this author: the first round, then the follow-up rounds. The latest entry
  *  of each round counts, so a retried AI job can't add a round twice. */
 export async function myQuestions(sessionId: ObjectId, authorId: ObjectId): Promise<Question[]> {
-  const rounds = await myEntries(sessionId, authorId, "clarify_questions");
-  return [rounds.findLast((r) => !r.more), rounds.findLast((r) => r.more)].flatMap((r) => r?.questions ?? []);
+  const byRound: Question[][] = [];
+  for (const e of await myEntries(sessionId, authorId, "clarify_questions")) byRound[Number(e.more ?? 0)] = e.questions;
+  return byRound.flat();
 }
 
 /** Every private text this author wrote in the session (for the §8.2 overlap check). */

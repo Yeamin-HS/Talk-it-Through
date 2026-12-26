@@ -4,7 +4,7 @@
 import { after, before, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { ObjectId, type Db, type MongoClient } from "mongodb";
-import { Device, connect, createCouples, removeCouples, waitFor } from "./helpers.ts";
+import { Device, connect, createCouples, removeCouples, waitFor, answerRound } from "./helpers.ts";
 
 const CODES = ["C992"];
 let client: MongoClient;
@@ -56,17 +56,17 @@ test("the whole core loop, with every gate (mock mode: zero AI calls)", async ()
   await new Promise((r) => setTimeout(r, 1200));
   assert.deepEqual((await llmCalls()).map((c) => c.meta.step), ["entry_check"], "only the safety check until both have shared");
 
-  // Both in → clarify for each → clarifying (1 question each from the mock).
+  // Both in → clarify for each → clarifying (3 questions each).
   await act(B, { type: "submit_side", text: "আমার মা এবার একা থাকবে।" });
   a = await until(A, (v) => v.state === "clarifying", "clarifying");
-  assert.equal(a.me.questions.length, 1);
+  assert.equal(a.me.questions.length, 3);
   assert.ok(a.me.questions[0].replies.length > 0, "quick replies");
 
   // Answer / skip, in order; B's skip completes the gate.
   assert.equal((await act(A, { type: "answer", index: 1, text: "x" })).status, 409, "questions in order");
-  a = await actJson(A, { type: "answer", index: 0, text: "The last minute. Ami age theke jante chai." });
+  a = await (await answerRound(A, id, "The last minute. Ami age theke jante chai.")).json();
   assert.deepEqual([a.me.clarified, a.state], [true, "clarifying"]);
-  b = await actJson(B, { type: "answer", index: 0, text: null }); // skip
+  b = await (await answerRound(B, id)).json(); // skip
   assert.equal(b.state, "clarifying", "more questions are offered first");
   assert.deepEqual((await llmCalls()).filter((c) => c.meta.step === "summarize_own"), [], "no summary before they decide");
   b = await actJson(B, { type: "more_questions", yes: false });
@@ -125,7 +125,7 @@ test("the whole core loop, with every gate (mock mode: zero AI calls)", async ()
   const calls = await llmCalls();
   assert.ok(calls.every((c) => c.meta.mock === true && c.meta.ok === true));
   const steps = calls.map((c) => c.meta.step).sort().join(",");
-  // entry_check ×4: two sides, A's answer (B skipped: nothing to check), A's correction.
+  // entry_check ×4: two sides, A's answers (B skipped: nothing to check), A's correction.
   // B's "Edit myself" gets the local keyword screen only.
   assert.equal(
     steps,
@@ -140,54 +140,83 @@ async function toReview() {
   await act(A, { type: "submit_side", text: "a" });
   await act(B, { type: "submit_side", text: "b" });
   await until(A, (v) => v.state === "clarifying", "clarifying");
-  await act(A, { type: "answer", index: 0, text: null });
-  await act(B, { type: "answer", index: 0, text: null });
+  for (const d of [A, B]) await answerRound(d, id);
   await act(A, { type: "more_questions", yes: false });
   await until(A, (v) => v.me.summary, "summary");
 }
 
-test("more questions: only if both ask; up to 3 more, numbered on; then the summaries", async () => {
+test("more questions: 3, then 3 more and 4 more, each only if both ask; 10 at most, then the summaries", async () => {
   await act(A, { type: "submit_side", text: "a" });
   await act(B, { type: "submit_side", text: "b" });
   await until(A, (v) => v.state === "clarifying", "clarifying");
   assert.equal((await act(A, { type: "more_questions", yes: true })).status, 409, "my own questions first");
-  await act(A, { type: "answer", index: 0, text: "The last minute." });
+  await answerRound(A, id, "The last minute.");
 
   // One yes does nothing by itself; the partner sees only that it was tapped.
   let a = await actJson(A, { type: "more_questions", yes: true });
   assert.deepEqual([a.state, a.me.wantsMore, a.me.clarified], ["clarifying", true, true]);
-  assert.equal((await act(A, { type: "more_questions", yes: true })).status, 409, "once");
-  await act(B, { type: "answer", index: 0, text: null });
+  assert.equal((await act(A, { type: "more_questions", yes: true })).status, 409, "once per offer");
+  await answerRound(B, id);
   let b = await view(B);
   assert.deepEqual([b.state, b.partner.wantsMore, b.me.wantsMore], ["clarifying", true, null]);
   await new Promise((r) => setTimeout(r, 1500));
   assert.ok(!(await llmCalls()).some((c) => ["clarify_more", "summarize_own"].includes(c.meta.step)), "no AI work on one yes");
 
-  // Both yes → the first question stays, 3 follow-ups are added.
+  // Both yes → the first 3 stay, 3 more are added.
   await act(B, { type: "more_questions", yes: true });
   assert.equal((await act(A, { type: "more_questions", yes: false })).status, 409, "both said yes: decided");
-  a = await until(A, (v) => v.me.questions?.length === 4, "A's follow-ups");
-  b = await until(B, (v) => v.me.questions?.length === 4, "B's follow-ups");
-  assert.deepEqual([a.me.answered, a.me.clarified, a.me.moreAsked], [1, false, true]);
-  for (const i of [1, 2, 3]) a = await actJson(A, { type: "answer", index: i, text: `Answer ${i}` });
-  assert.deepEqual([a.me.clarified, a.state], [true, "clarifying"]);
-  assert.equal((await act(A, { type: "more_questions", yes: true })).status, 409, "offered once only");
-  assert.equal((await act(A, { type: "answer", index: 4, text: "x" })).status, 409, "no question 5 here");
-  assert.equal((await act(A, { type: "answer", index: 5, text: "x" })).status, 400, "never past 5");
-  for (const i of [1, 2, 3]) b = await actJson(B, { type: "answer", index: i, text: null });
-  assert.equal(b.state, "reviewing_own", "no second offer");
+  a = await until(A, (v) => v.me.questions?.length === 6, "A's second round");
+  await until(B, (v) => v.me.questions?.length === 6, "B's second round");
+  assert.deepEqual([a.me.answered, a.me.clarified, a.me.moreRounds, a.me.wantsMore], [3, false, 1, null]);
+
+  // The second offer. A is a round ahead; B's own questions come first.
+  a = await (await answerRound(A, id, "More", 3, 5)).json();
+  assert.deepEqual([a.me.clarified, a.partner.clarified, a.state], [true, false, "clarifying"]);
+  assert.equal((await act(A, { type: "answer", index: 6, text: "x" })).status, 409, "no question 7 yet");
+  assert.equal((await actJson(A, { type: "more_questions", yes: true })).me.wantsMore, true);
+  assert.equal((await act(B, { type: "more_questions", yes: true })).status, 409, "B's second round first");
+  await answerRound(B, id, null, 3, 5);
+  b = await view(B);
+  assert.deepEqual([b.state, b.partner.wantsMore, b.me.wantsMore], ["clarifying", true, null], "offered again");
+  await act(B, { type: "more_questions", yes: true });
+
+  // The last 4, then no more offers.
+  a = await until(A, (v) => v.me.questions?.length === 10, "A's last round");
+  await until(B, (v) => v.me.questions?.length === 10, "B's last round");
+  assert.equal(new Set(a.me.questions.map((q: any) => q.text)).size, 10, "every round is kept, none twice");
+  a = await (await answerRound(A, id, "Last", 6, 9)).json();
+  assert.deepEqual([a.me.clarified, a.me.moreRounds, a.state], [true, 2, "clarifying"]);
+  assert.equal((await act(A, { type: "more_questions", yes: true })).status, 409, "no third offer");
+  assert.equal((await act(A, { type: "answer", index: 10, text: "x" })).status, 400, "never past 10");
+  b = await (await answerRound(B, id, null, 6, 9)).json();
+  assert.equal(b.state, "reviewing_own", "straight to the summaries");
   await until(A, (v) => v.me.summary, "A's summary");
   await until(B, (v) => v.me.summary, "B's summary");
-  const n = (step: string, calls: any[]) => calls.filter((c) => c.meta.step === step).length;
   const calls = await llmCalls();
-  assert.deepEqual([n("clarify_more", calls), n("summarize_own", calls)], [2, 2], "one follow-up call and one summary each");
+  const n = (step: string) => calls.filter((c) => c.meta.step === step).length;
+  assert.deepEqual([n("clarify"), n("clarify_more"), n("summarize_own")], [2, 4, 2], "one call per partner per round");
+  assert.equal(n("entry_check"), 5, "two sides + A's three rounds (B skipped everything)");
+});
+
+test("more questions: a no at the second offer moves both on, but not before the partner is done", async () => {
+  await act(A, { type: "submit_side", text: "a" });
+  await act(B, { type: "submit_side", text: "b" });
+  await until(A, (v) => v.state === "clarifying", "clarifying");
+  for (const d of [A, B]) await answerRound(d, id);
+  for (const d of [A, B]) await act(d, { type: "more_questions", yes: true });
+  for (const d of [A, B]) await until(d, (v) => v.me.questions?.length === 6, "second round");
+  await answerRound(A, id, null, 3, 5);
+  const a = await actJson(A, { type: "more_questions", yes: false });
+  assert.deepEqual([a.state, a.me.wantsMore], ["clarifying", false], "B is still answering");
+  const b = await (await answerRound(B, id, null, 3, 5)).json();
+  assert.equal(b.state, "reviewing_own", "one no is enough; B isn't asked again");
 });
 
 test("more questions: a yes can be taken back while the partner hasn't answered", async () => {
   await act(A, { type: "submit_side", text: "a" });
   await act(B, { type: "submit_side", text: "b" });
   await until(A, (v) => v.state === "clarifying", "clarifying");
-  for (const d of [A, B]) await act(d, { type: "answer", index: 0, text: null });
+  for (const d of [A, B]) await answerRound(d, id);
   await act(A, { type: "more_questions", yes: true });
   assert.equal((await actJson(A, { type: "more_questions", yes: false })).state, "reviewing_own");
   assert.equal((await act(B, { type: "more_questions", yes: true })).status, 409);

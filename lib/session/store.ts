@@ -28,6 +28,8 @@ import {
   checkTransition,
   isActive,
   isPlanMode,
+  MORE_ROUNDS_MAX,
+  questionsDone,
   type CancelReason,
   type Choice,
   type MachineParticipant,
@@ -528,23 +530,28 @@ export async function answerQuestion(s: SessionDoc, userId: ObjectId, index: num
   ), s, userId, "clarify_answer", { index, skipped: text === null });
 }
 
-/** clarifying: the offer of more questions, once my own are done. More questions need both
- *  (T2); one "no" moves both on to the summaries. A "yes" can be taken back until the partner says yes. */
+/** clarifying: the offer of more questions, after each round but the last, once my own are
+ *  done. More questions need both (T2); one "no" moves both on to the summaries. A "yes" can
+ *  be taken back until the partner says yes to the same offer. */
 export async function moreQuestions(s: SessionDoc, userId: ObjectId, yes: boolean): Promise<ActionResult> {
   const g = gate(s, userId, "clarifying");
   if ("error" in g) return { status: "not_allowed", reason: g.error };
-  const mine = s.participants[g.i].wantsMore;
-  if (!s.participants[g.i].clarifiedAt) return { status: "not_allowed", reason: "questions_first" };
-  if (mine === yes || mine === false) return { status: "not_allowed", reason: "already_decided" };
+  const p = s.participants[g.i];
   const other = s.participants.findIndex((_, i) => i !== g.i);
+  if (!questionsDone(s, p)) return { status: "not_allowed", reason: "questions_first" };
+  const offer = (p.moreRounds ?? 0) + 1; // 1 or 2
+  if (offer > MORE_ROUNDS_MAX) return { status: "not_allowed", reason: "no_more_questions" };
+  const saidYes = (p.moreYes ?? 0) >= offer;
+  if (s.participants.some((x) => x.noMore) || (yes && saidYes)) return { status: "not_allowed", reason: "already_decided" };
   return logged(await update(
     s,
     {
-      [`participants.${g.i}.wantsMore`]: mine ?? { $exists: false },
-      ...(mine && { [`participants.${other}.wantsMore`]: { $ne: true } }), // both said yes: it's decided
+      [`participants.${g.i}.moreYes`]: p.moreYes ?? { $exists: false },
+      [`participants.${g.i}.noMore`]: { $exists: false },
+      ...(saidYes && { [`participants.${other}.moreYes`]: { $not: { $gte: offer } } }), // both said yes: it's decided
     },
-    { $set: { [`participants.${g.i}.wantsMore`]: yes } },
-  ), s, userId, "more_questions", { yes });
+    { $set: { [`participants.${g.i}.moreYes`]: yes ? offer : offer - 1, ...(!yes && { [`participants.${g.i}.noMore`]: true }) } },
+  ), s, userId, "more_questions", { yes, offer });
 }
 
 /** reviewing_own: my summary is ready, not being rewritten, not yet confirmed. */

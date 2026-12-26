@@ -8,13 +8,14 @@ import { Note } from "@/components/ui/Note";
 import { PartnerStatusRow } from "@/components/ui/PartnerStatusRow";
 import { PillButton } from "@/components/ui/PillButton";
 import { TextArea } from "@/components/ui/TextArea";
-import { ANSWER_MAX } from "@/lib/session/machine";
+import { ANSWER_MAX, MORE_ROUNDS_MAX, QUESTION_ROUNDS } from "@/lib/session/machine";
 import type { SessionView } from "@/lib/session/views";
 import { BothTap, Working, type Act } from "./CoreBits";
 
-// Screen 09 "Clarifying question" (spec §7.3 clarifying, DR2, G10). Up to 2
+// Screen 09 "Clarifying question" (spec §7.3 clarifying, DR2, G10). Up to 3
 // private questions; answer or skip each. Quick replies fill in a short answer. Then
-// both are offered up to 3 more: only if both tap (T2); one "no" moves both on.
+// both are offered 3 more, and after those 4 more (10 at most): only if both tap (T2);
+// one "no" moves both on.
 export function Clarifying({ view, act }: { view: SessionView; act: Act }) {
   const p = view.partner;
   const qs = view.me.questions ?? [];
@@ -40,14 +41,16 @@ export function Clarifying({ view, act }: { view: SessionView; act: Act }) {
   }
 
   if (view.me.clarified) {
-    const offer = !view.me.moreAsked && view.me.wantsMore !== false;
+    const round = view.me.moreRounds + 1; // the round on offer
+    const offer = round <= MORE_ROUNDS_MAX && view.me.wantsMore !== false;
     return (
       <>
         <h1 className="text-title text-ink">{qs.length ? "Thanks, that helps" : "Your side was clear to me"}</h1>
         {offer ? (
           <>
             <p className="text-body text-ink-2">
-              I can ask each of you up to 3 more questions, so I understand you better before I write your summaries.
+              I can ask each of you up to {QUESTION_ROUNDS[round]} more questions, so I understand you better before I write your
+              summaries.{round === MORE_ROUNDS_MAX && " These would be the last ones."}
             </p>
             <BothTap
               title="Would you like more questions?"
@@ -101,7 +104,7 @@ export function Clarifying({ view, act }: { view: SessionView; act: Act }) {
       <AiMessage>
         <p className="text-small text-ink">
           Thanks, {view.me.label}.{" "}
-          {view.me.moreAsked ? "A little more, so I understand you better:" : `${qs.length > 1 ? "A couple of questions" : "One question"} so I get it right:`}
+          {view.me.moreRounds ? "A little more, so I understand you better:" : `${qs.length > 1 ? "A few questions" : "One question"} so I get it right:`}
         </p>
         <p className="mt-1 text-[18px] leading-[26px] font-medium text-ink">{q.text}</p>
       </AiMessage>

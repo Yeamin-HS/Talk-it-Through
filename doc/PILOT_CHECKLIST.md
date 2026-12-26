@@ -50,7 +50,7 @@ Two team members, using **C90**, each on their own phone:
 - [ ] Go through a whole session: check-in → telling → questions → own summary → shared view → options → plan → wrap-up → survey.
 - [ ] Try Pause, Leave and coming back.
 - [ ] Type a clearly fake safety phrase in one entry and check that the writer sees the help screen and the partner only sees "paused". *(Do this last: it ends the session.)*
-- [ ] Afterwards, count the AI calls for the day in the `llmUsage` collection in Atlas. A full session should use **11 or fewer** (open §14 check).
+- [ ] Afterwards, count the AI calls for the day in the `llmUsage` collection in Atlas. A full session should use **11 or fewer**, plus 4 for each extra question round (open §14 check).
 - [ ] Note anything confusing or broken and fix it before inviting pilot couples.
 
 ---
@@ -122,7 +122,7 @@ Recruitment rule (spec §8.10): adults 18+ only, and couples reporting violence 
 ### After each day
 - [ ] Download the events and surveys for the pilot couples (keep the token out of chat and screenshots):
   `<app-url>/api/admin/export?token=<TOKEN>&table=events&couple=C81` (then C82, C83, and `table=surveys`).
-- [ ] Check the AI calls for the day in `llmUsage` (Atlas). Each full session should be 11 or fewer.
+- [ ] Check the AI calls for the day in `llmUsage` (Atlas). Each full session should be 11 or fewer, plus 4 for each extra question round.
 - [ ] For a session closed **without** a joint save: only `events` and `surveys` should remain for it. In Atlas, check this by counting documents for that session, **without opening their text** (spec §8.5).
 
 ---

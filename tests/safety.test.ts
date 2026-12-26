@@ -5,7 +5,7 @@
 import { after, before, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { ObjectId, type Db, type MongoClient } from "mongodb";
-import { Device, connect, createCouples, removeCouples, waitFor } from "./helpers.ts";
+import { Device, connect, createCouples, removeCouples, waitFor, answerRound } from "./helpers.ts";
 
 const CODES = ["C985", "C984"];
 const CUE = "Sometimes he hits me when he is angry."; // a violence cue (keyword screen)
@@ -125,8 +125,8 @@ test("§9.3.3: unchecked entries never move past telling; it goes on once the ch
 test("a cue in a clarify answer, or in an own edit, stops the session too", async () => {
   for (const d of [A, B]) await act(d, { type: "submit_side", text: "my side" });
   await until(A, (v) => v.state === "clarifying", "clarifying");
-  await act(A, { type: "answer", index: 0, text: "He threatened to kill me last week." });
-  await act(B, { type: "answer", index: 0, text: null });
+  await answerRound(A, id, "He threatened to kill me last week.");
+  await answerRound(B, id);
   const a = await until(A, (v) => v.state === "stopped", "stopped after the answers' check");
   assert.equal(a.showHelp, true);
   assert.equal((await view(B)).showHelp, false);
@@ -135,7 +135,7 @@ test("a cue in a clarify answer, or in an own edit, stops the session too", asyn
   await toTelling();
   for (const d of [A, B]) await act(d, { type: "submit_side", text: "my side" });
   await until(A, (v) => v.state === "clarifying", "clarifying");
-  for (const d of [A, B]) await act(d, { type: "answer", index: 0, text: null });
+  for (const d of [A, B]) await answerRound(d, id);
   await act(A, { type: "more_questions", yes: false });
   await until(B, (v) => v.me.summary, "B summary");
   const b = await actJson(B, { type: "edit", text: "She slapped me again and I'm scared." });

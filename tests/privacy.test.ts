@@ -6,7 +6,7 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { ObjectId, type Db, type MongoClient } from "mongodb";
-import { Device, connect, createCouples, removeCouples, waitFor } from "./helpers.ts";
+import { Device, connect, createCouples, removeCouples, waitFor, answerRound } from "./helpers.ts";
 
 const CODES = ["C991", "C990"];
 const tag = (what: string) => `${what}${Math.random().toString(36).slice(2, 8)}`;
@@ -115,18 +115,18 @@ test("no private words reach the partner at any step (§8.1)", async () => {
   await plant("B", "question");
   assert.ok(JSON.stringify(await view(A)).includes(PRIV.A.question), "A sees their own question");
   await bothWays("clarifying");
-  await act(A, { type: "answer", index: 0, text: `Mostly ${PRIV.A.answer}.` });
+  await answerRound(A, id, `Mostly ${PRIV.A.answer}.`);
   await bothWays("clarifying (A answered)");
-  await act(B, { type: "answer", index: 0, text: `Both, ${PRIV.B.answer}.` });
+  await answerRound(B, id, `Both, ${PRIV.B.answer}.`);
 
   // Both ask for more: the follow-up questions and answers are just as private.
-  for (const d of [A, B]) await act(d, { type: "more_questions", yes: true });
-  for (const d of [A, B]) await waitFor(() => view(d), (v) => v.me.questions?.length === 4, "follow-up questions");
-  await plant("A", "question");
-  await plant("B", "question");
-  await bothWays("clarifying (follow-ups)");
-  for (const i of [1, 2, 3]) for (const [d, who] of [[A, "A"], [B, "B"]] as const) {
-    await act(d, { type: "answer", index: i, text: `More ${PRIV[who].answer}.` });
+  for (const [offer, total] of [[1, 6], [2, 10]]) {
+    for (const d of [A, B]) await act(d, { type: "more_questions", yes: true });
+    for (const d of [A, B]) await waitFor(() => view(d), (v) => v.me.questions?.length === total, "follow-up questions");
+    await plant("A", "question");
+    await plant("B", "question");
+    await bothWays(`clarifying (follow-ups ${offer})`);
+    for (const [d, who] of [[A, "A"], [B, "B"]] as const) await answerRound(d, id, `More ${PRIV[who].answer}.`, offer * 3, total - 1);
   }
 
   // reviewing_own: drafts, corrections and edits are private.

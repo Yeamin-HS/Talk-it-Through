@@ -73,7 +73,7 @@ test("mocks are schema-valid for every step and use no quota", async () => {
   const inputs: Record<string, unknown> = {
     put_into_words: { topic: "plan", draft: "ami chai amra eksathe thik kori", reader },
     clarify: input,
-    clarify_more: { ...input, answers: [] },
+    clarify_more: { ...input, answers: [], count: 3 },
     summarize_own: { ...input, answers: [] },
     rewrite_own: { topic: "plan", summary: mockOutput("summarize_own", {} as never), explain: "x", reasons: [], reader },
     shared_view: { topic: "plan", a: { name: "A", summary: "x", reader }, b: { name: "B", summary: "y", reader } },
@@ -87,7 +87,7 @@ test("mocks are schema-valid for every step and use no quota", async () => {
   }
   const before = await db.collection("llmUsage").countDocuments({ day: quotaDay() });
   const out = await callLLM("clarify", input);
-  assert.equal(out.questions.length, 1);
+  assert.equal(out.questions.length, 3);
   assert.equal(await db.collection("llmUsage").countDocuments({ day: quotaDay() }), before, "no llmUsage written");
   assert.equal(await db.collection("llmUsage").countDocuments({ model: MAIN }), 0);
 });

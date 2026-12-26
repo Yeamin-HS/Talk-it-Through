@@ -5,7 +5,7 @@ import { getCollection } from "@/lib/db";
 import type { Role, UserDoc } from "@/lib/auth";
 import { isOnline, isPresent } from "@/lib/presence";
 import {
-  AWAY_NOTICE_MS, bothWantMore, isActive, stepOf, type CancelReason, type PauseKind, type SaveChoice, type SessionState, type TopicType,
+  AWAY_NOTICE_MS, isActive, questionsDone, stepOf, type CancelReason, type PauseKind, type SaveChoice, type SessionState, type TopicType,
 } from "./machine";
 import { canKeepOnLeave, rememberedSession, type SessionDoc } from "./store";
 import { aiStatus, type AiStatus } from "./ai";
@@ -92,9 +92,9 @@ export interface SessionView {
     questions: Question[] | null; // clarifying: the AI's questions to me
     answered: number;
     clarified: boolean;
-    /** The offer of more questions: my choice (null = not yet), and whether the follow-up round is over or under way. */
+    /** The current offer of more questions: my choice (null = not yet), and how many follow-up rounds I've had. */
     wantsMore: boolean | null;
-    moreAsked: boolean;
+    moreRounds: number;
     summary: { text: string; feelings: string[]; needs: string[]; edited: boolean } | null;
     rewriting: boolean;
     confirmed: boolean;
@@ -231,9 +231,9 @@ export async function buildView(s: SessionDoc, viewerId: ObjectId, { content = t
       submitted: !!mine.submittedAt,
       questions,
       answered: mine.answeredCount ?? 0,
-      clarified: clarified(s, mine),
-      wantsMore: mine.wantsMore ?? null,
-      moreAsked: mine.moreCount !== undefined,
+      clarified: questionsDone(s, mine),
+      wantsMore: mine.noMore ? false : (mine.moreYes ?? 0) > (mine.moreRounds ?? 0) || null,
+      moreRounds: mine.moreRounds ?? 0,
       summary: sum && { text: sum.summary, feelings: sum.keyFeelings, needs: sum.keyNeeds, edited: sum.edited },
       rewriting: !!mine.rewriting,
       confirmed: !!mine.ownConfirmedAt,
@@ -257,8 +257,8 @@ export async function buildView(s: SessionDoc, viewerId: ObjectId, { content = t
       checkedIn: !!theirs.checkIn,
       ready: !!theirs.readyAt,
       submitted: !!theirs.submittedAt,
-      clarified: clarified(s, theirs),
-      wantsMore: theirs.wantsMore === true,
+      clarified: questionsDone(s, theirs),
+      wantsMore: (theirs.moreYes ?? 0) > (mine.moreRounds ?? 0), // yes to the offer I'm on
       confirmed: !!theirs.ownConfirmedAt,
       fair: !!theirs.fairAt,
       wantsOptions: !!theirs.wantsOptions,
@@ -277,11 +277,6 @@ export async function buildView(s: SessionDoc, viewerId: ObjectId, { content = t
     },
     choice: s.choice ? { byMe: s.choice.by.equals(viewerId), kind: s.choice.kind } : null,
   };
-}
-
-/** Done with the questions; not while both asked for more and theirs are still being written. */
-function clarified(s: SessionDoc, p: SessionDoc["participants"][number]): boolean {
-  return !!p.clarifiedAt && !(bothWantMore(s) && p.moreCount === undefined);
 }
 
 function choices(p: SessionDoc["participants"][number]): WrapUpChoices {
